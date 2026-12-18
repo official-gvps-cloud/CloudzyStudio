@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Self-contained test configuration for Cloudzy Studio.
+
+    Run from this folder inside a PNLCS install:
+
+        cd modules/Addons/CloudzyStudio
+        ../../../vendor/bin/phpunit -c phpunit.xml
+
+    No schema URL on purpose: PNLCS 1.37 ships PHPUnit 12.5 while the addon
+    also has to run on PHPUnit 10/11, and a pinned schema makes one of them
+    refuse the file.
+-->
+<phpunit
+         bootstrap="../../../vendor/autoload.php"
+         colors="true"
+         cacheDirectory=".phpunit.cache">
+    <testsuites>
+        <testsuite name="Cloudzy Studio">
+            <directory suffix="Test.php">tests</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <env name="APP_ENV" value="testing"/>
+        <env name="DB_CONNECTION" value="sqlite"/>
+        <env name="DB_DATABASE" value=":memory:"/>
+        <env name="CACHE_STORE" value="array"/>
+        <env name="SESSION_DRIVER" value="array"/>
+        <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="MAIL_MAILER" value="array"/>
+    </php>
+</phpunit>
