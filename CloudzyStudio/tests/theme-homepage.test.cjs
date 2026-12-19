@@ -8,13 +8,45 @@ const themeRoot = path.join(repoRoot, 'themes', 'cloudzy');
 const welcomeSource = fs.readFileSync(path.join(themeRoot, 'views', 'welcome.blade.php'), 'utf8');
 const heroGlobeSource = fs.readFileSync(path.join(themeRoot, 'assets', 'js', 'hero-globe.js'), 'utf8');
 const websiteCssSource = fs.readFileSync(path.join(themeRoot, 'assets', 'css', 'website.css'), 'utf8');
+const themeCssSource = fs.readFileSync(path.join(themeRoot, 'assets', 'css', 'theme.css'), 'utf8');
 const faqViewSource = fs.readFileSync(path.join(themeRoot, 'views', 'sections', 'faq.blade.php'), 'utf8');
 const sectionScriptsSource = fs.readFileSync(path.join(themeRoot, 'views', 'sections', 'styles.blade.php'), 'utf8');
 
 test('theme welcome restores the homepage hero globe for PNLCS sections', () => {
     assert.match(
         welcomeSource,
-        /@if\(\$czPage === null\)[\s\S]*?cdn\.jsdelivr\.net\/npm\/three@0\.160\.0\/build\/three\.min\.js[\s\S]*?\/js\/hero-globe\.js\?v=1\.2\.8/
+        /@if\(\$czPage === null\)[\s\S]*?cdn\.jsdelivr\.net\/npm\/three@0\.160\.0\/build\/three\.min\.js[\s\S]*?\/js\/hero-globe\.js\?v=1\.2\.9/
+    );
+});
+
+test('theme keeps the Linode OS source select at a 1px footprint despite form-control sizing', () => {
+    const rule = themeCssSource.match(/\.cz-client \.linode-os-original\s*\{([^}]*)\}/);
+    assert.ok(rule, 'missing .cz-client .linode-os-original safeguard');
+    for (const declaration of [
+        'position: absolute !important',
+        'width: 1px !important',
+        'height: 1px !important',
+        'padding: 0 !important',
+        'margin: -1px !important',
+        'overflow: hidden !important',
+        'clip: rect(0 0 0 0) !important',
+        'clip-path: inset(50%) !important',
+        'white-space: nowrap !important',
+        'border: 0 !important',
+    ]) {
+        assert.ok(rule[1].includes(declaration), `missing ${declaration}`);
+    }
+});
+
+test('theme overrides PNLCS legacy !important light colours on client pages', () => {
+    assert.match(themeCssSource, /\.cz-client \.page-header\s*\{[^}]*border-bottom-color:\s*var\(--cz-line\)\s*!important/);
+    assert.match(themeCssSource, /\.cz-client \.page-header h1\s*\{[^}]*color:\s*var\(--cz-heading\)\s*!important/);
+    assert.match(themeCssSource, /\.cz-client \.form-label\s*\{[^}]*color:\s*var\(--cz-ink\)\s*!important/);
+    assert.match(themeCssSource, /\.cz-client #summaryTotal\s*\{[^}]*color:\s*var\(--cz-primary\)\s*!important/);
+    assert.match(themeCssSource, /\.cz-client \.btn-primary\s*\{[^}]*background:\s*var\(--cz-primary\)\s*!important/);
+    assert.match(
+        themeCssSource,
+        /html\[data-theme="dark"\] \.cz-context__link:hover,\s*html\[data-theme="dark"\] \.cz-context__link\.is-active,\s*html\[data-theme="dark"\] \.cz-context__note a\s*\{[^}]*color:\s*var\(--cz-link\)/
     );
 });
 

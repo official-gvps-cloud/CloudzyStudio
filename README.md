@@ -2,7 +2,7 @@
 
 The admin half of the **Cloudzy** theme for [PNLCS](https://pnlcs.com): a Style Builder that generates the whole design from brand inputs, a homepage builder, brand identity fields and a style library — modeled on the workflow of [Lagom's Style Builder](https://lagom.rsstudio.net/style-builder/).
 
-Version 1.4.4 · Author GVPS · Runs inside PNLCS 1.37+ · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
+Version 1.0.1 · Author GVPS · Runs inside PNLCS 1.37+ · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
 
 ## Requirements
 
@@ -82,71 +82,15 @@ hooks.php                client/admin head/footer assets and Appearance navigati
 
 ## Changelog
 
-### 1.4.4 — 2026-12-18
+### 1.0.1 - 2026-12-19
 
-- Add **Light** and **Dark** preview controls to the Website Builder toolbar. The scheme switches live inside the canvas, applies to both edit and preview views at every device width, survives iframe reloads and revision previews, and is remembered in `localStorage` as `cloudzy.studio.website.previewScheme`.
-- Preview scheme is editor-only state: switching it does not mark the homepage dirty, add undo history, autosave a draft, modify published settings, or alter a visitor's theme.
-- The website preview template no longer hardcodes a white background; it follows the active Cloudzy theme tokens with dedicated dark-mode styling for forms, cards, Docker app marks, and editor placeholders.
-
-### 1.4.3 — 2026-12-18
-
-- Map known native homepage sections into editable Studio widgets, including configured hero details, plan promotions, FAQs, testimonials, metrics and CTAs; unknown native sections remain skipped.
-- Repair only untouched imported Docker Apps/Infrastructure heading placeholders in the editor draft, without publishing or modifying other page content.
-- Add live Docker app and domain pricing support, plus a Docker catalogue section preset and live commerce storefront template.
-- Refresh the Cloudzy Studio asset version.
-
-### 1.4.2 — 2026-12-17
-
-- Restyle the Style toolbar as a compact strip: inline labels, one 36px control baseline, grouped fields that wrap as whole units on narrow screens, and a sticky bar that keeps **Save style** reachable while the page scrolls.
-- Accessibility pass: `aria-pressed` on the scheme/device toggles, `:focus-visible` outlines on every toolbar control, and the Topbar-only hint served through a visually hidden span via `aria-describedby`.
-- Trim the sidebar-mode option label to "Dual (rail + menu)".
-
-### 1.4.1 — 2026-12-17
-
-- Regroup the Style toolbar so labels stay with their controls when the row wraps; checkbox labels keep their clickable styling and controls gain hover states.
-- Live preview now switches the sidebar/topbar shell on Navigation change, receives the derived rail flag with every layout push, and starts the rail collapsed for the Collapsed-by-default mode. Side/Sidebar mode are disabled with a hint while Topbar is active.
-- Remove the unreachable sticky-off CSS/preview branches and add a layout whitelist test suite.
-
-### 1.4.0 — 2026-12-17
-
-- Add a **Button size** preset (S/M/L/XL) to the inspector Style tab. Text size still scales content text only; button size is the dedicated control for action buttons, with em-based padding so the whole control scales.
-
-### 1.3.2 — 2026-12-17
-
-- Fix palette-to-canvas dragging: Chromium never starts a native drag from a `<button>` even with `draggable="true"`, so the widget palette items are now role="button" divs with Enter/Space keyboard support.
-
-### 1.3.1 — 2026-12-17
-
-- Bust cached Studio assets for the Website canvas, revision preview, Style preview and tour fixes.
-
-### 1.3.0 — 2026-12-17
-
-- Add per-page SEO controls, revision previews, delete confirmation, and undo history after restoring a revision.
-- Validate active Style preview tokens on the server and restrict iframe messages to the same-origin parent.
-- Refresh the Website canvas with a cache-busted session URL; clarify the inactive-theme preview state and correct Library/Style reset copy.
-
-### 1.2.0 — 2026-12-17
-
-- Add PNLCS palette presets, explicit sidebar modes, theme-wide decorations, the footer/promotion managers, and expanded Library/Website tools.
-
-### 1.1.0 — 2026-12-15
-
-- Fix the Website tab not loading: the asset route now accepts hyphenated filenames (`page-builder.js`), a Blade parse error (`Undefined variable $pageJson`) is resolved, and save/reset/seed/upload failures show the real server message and HTTP status.
-- Cloudzy Studio fully replaces PNLCS Appearance while Cloudzy is active: `StudioOwnsAppearance` middleware intercepts all 17 core Appearance routes and redirects them to the matching Studio screen; the two hard-coded admin Appearance links are retargeted to `/admin/cloudzy`. No core file is edited.
-- New **Theme** screen (activate, upload ZIP, download, delete) and an expanded **Brand** screen covering white-label fields, site logo and favicon; the dark-mode toggle moves to Style. Studio mirror controllers write the same core settings/keys the old tabs did and reuse core `ThemeManager` logic and the full-admin theme-install check.
-- Website builder becomes a live drag-and-drop canvas: widget palette, drop-anywhere sections/columns, resizable 12-column grid, in-place text editing, structure tree, inspector, undo/redo, unsaved-changes guard, 60-second draft autosave and session-bound draft preview. The published page renders the same sanitised document; empty/reset still falls back to PNLCS sections. Seeded PNLCS content is normalised to plain text so inline HTML no longer renders as literal tags.
-- Fix white-on-white admin chrome: Cloudzy's light client-nav tokens (`nav_bg`, `footer_bg`) are read by PNLCS core's admin top bar/footer, which hardcodes white text. `Head::adminChromeCss()` re-points those two chrome backgrounds at the dark nav-island surface via `AdminAreaHeadOutput`, admin requests only; it returns nothing unless Cloudzy is the active theme, and the client portal is unchanged.
-
-### 1.0.2 — 2026-12-15
-
-- When Cloudzy is the active theme, hide PNLCS Appearance Colors, Homepage Builder and Dark Mode; redirect those hashes into Studio.
-- Fix Style Builder colour pickers and show validation errors so saves are visible when they fail.
-- Website tab is a freeform section/column/widget builder (`cloudzy_studio.page`); reset returns the homepage to PNLCS sections.
-
-### 1.0.1 — 2026-12-15
-
-- Make the asset-controller test portable on the official Alpine/musl runtime image, where PHP does not define the `GLOB_BRACE` constant; application routes and behaviour are unchanged.
-- Align the asset cache-busting version and module version with the 1.0.1 release. Pairs with the Cloudzy theme 1.0.1 client-area fixes.
+- Cloudzy Studio fully replaces PNLCS Appearance while Cloudzy is active: `StudioOwnsAppearance` middleware intercepts all 17 core Appearance routes and redirects them into the matching Studio screen; admin Appearance links retarget to `/admin/cloudzy`; switching themes or deactivating Studio restores the core editor.
+- Style Builder: compact sticky toolbar with grouped wrapping controls, accessible toggles and hints, explicit Sidebar modes (Full, Rail, Collapsed by default, Dual) with live preview shell switching, 21 built-in PNLCS palette presets, theme-wide decorations, a **Button size** preset, per-token overrides, dark-mode toggle and same-origin validated live preview.
+- Website builder: live drag-and-drop canvas (role=button palette with keyboard support, drop-anywhere sections/columns, resizable 12-column grid, in-place text editing, structure tree, inspector, undo/redo, unsaved-changes guard, 60-second draft autosave and session-bound preview), revision previews, delete confirmation, undo after restore and per-page SEO controls. Starter content maps configured PNLCS homepage sections into editable widgets with live Docker app and domain pricing, a Docker catalogue preset and live commerce storefront template, leaving sample plans/testimonials/metrics empty instead of fabricating claims.
+- Website preview: **Light/Dark** preview controls in the toolbar stored as isolated `localStorage` editor state (`cloudzy.studio.website.previewScheme`) that survives device/view/draft/iframe changes without marking the page dirty or changing the visitor theme; preview chrome follows the active Cloudzy tokens.
+- Brand, Theme and Library: expanded Brand screen (white-label fields, site logo and favicon, Hosting mega-menu promotion editor, footer manager), new Theme screen (activate, upload, download, delete themes), Library saved styles/pages/sections, full config export/import, diagnostics and reset.
+- Admin chrome: the Cloudzy admin top bar and footer use the dark nav-island surface instead of light client tokens, fixing white-on-white chrome; collapsed core sidebar admin pages no longer leave ghost/floating content gaps; white-label and site-logo fallbacks keep one brand across the admin bar, emails and setup checklist.
+- Hardening: hyphenated asset filenames and the Website tab load reliably, real server error messages surface on save/reset/seed/upload failures, colour pickers and validation are visible, active Style preview tokens validate on read, iframe messages are restricted to the same-origin parent, seeded PNLCS content is normalised to plain text, and the asset-controller test is portable on Alpine/musl (no `GLOB_BRACE`).
 
 ### 1.0.0 — 2026-12-14
 - Initial 1.0.0 release: complete rebuild around the style engine and the Lagom-style workflow — Style Builder generating all 56 tokens for light and dark, live preview, Website tab, Brand screen, and Library with saved styles and export/import.
