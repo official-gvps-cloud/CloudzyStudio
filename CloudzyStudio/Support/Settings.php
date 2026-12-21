@@ -3,6 +3,7 @@
 namespace Modules\Addons\CloudzyStudio\Support;
 
 use App\Models\AddonSetting;
+use App\Services\AddonManager;
 use App\Services\ThemeService;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -74,6 +75,69 @@ final class Settings
     private const KEY_FOOTER = 'footer';
 
     private const KEY_LEGACY = 'legacy_v1_migrated';
+
+    /**
+     * Request-scoped memo of the decrypted addon_settings map. addon_settings
+     * is read whole (one query) and every key read in a request reuses it;
+     * writes invalidate both this memo and the Theme view-model cache.
+     *
+     * @var \WeakMap<object, array<string, mixed>>|null
+     */
+    private static ?\WeakMap $settingsByRequest = null;
+
+    /**
+     * Invalidate every request-scoped read after a write (or when the addon is
+     * activated/deactivated/upgraded).
+     */
+    public static function clearCache(): void
+    {
+        if (app()->bound('request') && is_object(request())) {
+            if (self::$settingsByRequest !== null) {
+                unset(self::$settingsByRequest[request()]);
+            }
+        }
+        Theme::clearCache();
+    }
+
+    /**
+     * The decrypted settings map for the current request. Reads are memoized
+     * per Request object, so a fresh request (or clearCache()) sees new rows.
+     *
+     * @return array<string, mixed>
+     */
+    private static function settings(): array
+    {
+        $request = app()->bound('request') && is_object(request()) ? request() : null;
+        if ($request !== null) {
+            self::$settingsByRequest ??= new \WeakMap();
+            if (isset(self::$settingsByRequest[$request])) {
+                return self::$settingsByRequest[$request];
+            }
+        }
+        try {
+            $settings = AddonSetting::getForAddon(self::ADDON);
+        } catch (\Throwable) {
+            $settings = [];
+        }
+        if ($request !== null) {
+            self::$settingsByRequest[$request] = $settings;
+        }
+
+        return $settings;
+    }
+
+    /**
+     * Whether the addon is active. Unknown in CLI/migration contexts (no
+     * AddonManager): keep stored settings then instead of hiding them.
+     */
+    private static function addonActive(): bool
+    {
+        try {
+            return app(AddonManager::class)->isActive(self::ADDON);
+        } catch (\Throwable) {
+            return true;
+        }
+    }
 
     /** The one layout model. One navigation layout, chosen once. */
     public const LAYOUT_DEFAULTS = [
@@ -201,16 +265,59 @@ final class Settings
         if ($pending !== []) {
             foreach ($pending as $item) {
                 $converted = self::convertLegacyLook(is_array($item) ? $item : []);
-                if ($converted !== null) {
-                    $styles[$converted['name']] = $converted['style'];
+                if ($converted === null) {
+                    continue;
                 }
+                $styles[self::uniqueStyleName($styles, $converted['name'])] = $converted['style'];
             }
-            self::writeJson(self::KEY_STYLES, ['schema' => self::SCHEMA, 'styles' => $styles]);
-            // An empty value deletes the row (AddonSetting::setSetting).
-            AddonSetting::setSetting(self::ADDON, 'legacy_looks', null);
+            // Persist the styles and clear the parked row atomically, so a
+            // failed cleanup cannot leave already-converted Looks pending.
+            self::writeStylesAndClearLegacy($styles);
         }
 
         return $styles;
+    }
+
+    /**
+     * Keep existing saved-style names; a parked Look that collides gets the
+     * first free " (n)" suffix that still fits the 60-character key limit.
+     *
+     * @param  array<string, mixed>  $styles
+     */
+    private static function uniqueStyleName(array $styles, string $name): string
+    {
+        $name = mb_substr(trim($name), 0, 60);
+        if ($name === '') {
+            $name = 'Saved style';
+        }
+        if (! isset($styles[$name])) {
+            return $name;
+        }
+        for ($suffix = 2; $suffix < 1000; $suffix++) {
+            $tail = ' ('.$suffix.')';
+            $candidate = mb_substr($name, 0, 60 - mb_strlen($tail)).$tail;
+            if (! isset($styles[$candidate])) {
+                return $candidate;
+            }
+        }
+
+        return mb_substr($name, 0, 49).' '.bin2hex(random_bytes(4));
+    }
+
+    /**
+     * Merge converted Looks and remove their parking row in one transaction.
+     * A failed cleanup therefore rolls the styles write back too, so every
+     * retry starts from the same pending list instead of duplicating names.
+     *
+     * @param  array<string, mixed>  $styles
+     */
+    private static function writeStylesAndClearLegacy(array $styles): void
+    {
+        DB::transaction(function () use ($styles): void {
+            self::writeJson(self::KEY_STYLES, ['schema' => self::SCHEMA, 'styles' => $styles]);
+            // An empty value deletes the row (AddonSetting::setSetting).
+            self::deleteJson('legacy_looks');
+        });
     }
 
     public static function saveStyleToLibrary(string $name): bool
@@ -384,6 +491,9 @@ final class Settings
      */
     public static function navPromo(): array
     {
+        if (! self::addonActive()) {
+            return self::NAV_PROMO_DEFAULTS;
+        }
         $raw = self::readJson(self::KEY_NAV_PROMO);
         $stored = is_array($raw['nav_promo'] ?? null) ? $raw['nav_promo'] : null;
 
@@ -418,7 +528,7 @@ final class Settings
 
         $text = is_scalar($promo['text'] ?? null) ? trim((string) $promo['text']) : '';
         $label = is_scalar($promo['button_label'] ?? null) ? trim((string) $promo['button_label']) : '';
-        $url = is_scalar($promo['button_url'] ?? null) ? trim((string) $promo['button_url']) : '';
+        $url = is_scalar($promo['button_url'] ?? null) ? (string) $promo['button_url'] : '';
 
         // An empty text or label hides the card regardless of the toggle.
         $enabled = array_key_exists('enabled', $promo)
@@ -427,11 +537,8 @@ final class Settings
 
         if ($url === '') {
             $url = $defaults['button_url'];
-        }
-        // Same URL rule as page widgets: root-relative, anchor or http(s).
-        if (! str_starts_with($url, '/') && ! str_starts_with($url, '#')
-            && preg_match('#^https?://#i', $url) !== 1) {
-            $url = $defaults['button_url'];
+        } else {
+            $url = self::sanitizeLinkUrl($url) ?? $defaults['button_url'];
         }
 
         // An empty text or label is an explicit "hide the card" for a stored
@@ -454,6 +561,9 @@ final class Settings
      */
     public static function footer(): array
     {
+        if (! self::addonActive()) {
+            return self::sanitizeFooter([]);
+        }
         $raw = self::readJson(self::KEY_FOOTER);
         $stored = is_array($raw['footer'] ?? null) ? $raw['footer'] : [];
 
@@ -491,11 +601,8 @@ final class Settings
             return filter_var($footer[$key], FILTER_VALIDATE_BOOLEAN);
         };
 
-        $url = $text('url', 500);
-        if ($url !== '' && ! str_starts_with($url, '/') && ! str_starts_with($url, '#')
-            && preg_match('#^https?://#i', $url) !== 1) {
-            $url = '';
-        }
+        $url = is_scalar($footer['url'] ?? null) ? (string) $footer['url'] : '';
+        $url = $url === '' ? '' : (self::sanitizeLinkUrl($url) ?? '');
 
         // Legacy footer rows (saved before badge selection existed) have no
         // payments key: show the full default set. A posted form always passes
@@ -521,6 +628,28 @@ final class Settings
             'show_payments' => $bool('show_payments'),
             'payments' => $payments,
         ];
+    }
+
+    /**
+     * One URL policy for promo/footer links: an anchor, a root-relative
+     * single-slash path, or a valid http(s) URL. Unicode paths, IDN hosts and
+     * literal spaces in the path are preserved; protocol-relative //host,
+     * backslashes, control characters and unsafe schemes are always rejected.
+     */
+    private static function sanitizeLinkUrl(string $url): ?string
+    {
+        if (preg_match('/\p{Cc}/u', $url) !== 0 || str_contains($url, '\\')) {
+            return null;
+        }
+        $url = trim($url, ' ');
+        if ($url === '' || str_starts_with($url, '//')) {
+            return null;
+        }
+        if (str_starts_with($url, '#') || str_starts_with($url, '/')) {
+            return mb_substr($url, 0, 500);
+        }
+
+        return Url::isSafeHttpUrl($url) ? mb_substr($url, 0, 500) : null;
     }
 
     /**
@@ -588,6 +717,9 @@ final class Settings
      */
     public static function page(): array
     {
+        if (! self::addonActive()) {
+            return Page::empty();
+        }
         $raw = self::readJson(self::KEY_PAGE);
         if ($raw === [] || ! isset($raw['sections'])) {
             return Page::empty();
@@ -619,6 +751,7 @@ final class Settings
             }
         });
         ThemeService::clearCache();
+        self::clearCache();
     }
 
     /**
@@ -1140,6 +1273,7 @@ final class Settings
             }
         });
         ThemeService::clearCache();
+        self::clearCache();
         return true;
     }
 
@@ -1147,6 +1281,7 @@ final class Settings
     {
         AddonSetting::where('addon', self::ADDON)->delete();
         ThemeService::clearCache();
+        self::clearCache();
     }
 
     /**
@@ -1473,11 +1608,7 @@ final class Settings
     /** @return array<string, mixed> */
     private static function readJson(string $key): array
     {
-        try {
-            $settings = AddonSetting::getForAddon(self::ADDON);
-        } catch (\Throwable) {
-            return [];
-        }
+        $settings = self::settings();
         $decoded = self::decode($settings[$key] ?? null);
         if (($decoded['_cloudzy_storage'] ?? null) !== self::CHUNK_MANIFEST) {
             return $decoded;
@@ -1537,6 +1668,7 @@ final class Settings
         if ($chunkable && strlen(Crypt::encryptString($json)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
             self::writeChunkedJson($key, $json);
             ThemeService::clearCache();
+            self::clearCache();
             return;
         }
         self::assertEncryptedValueFits($json);
@@ -1545,6 +1677,7 @@ final class Settings
             self::deleteChunksForKey($key);
         });
         ThemeService::clearCache();
+        self::clearCache();
     }
 
     private static function writeChunkedJson(string $key, string $json): void
@@ -1582,6 +1715,7 @@ final class Settings
             self::deleteChunksForKey($key);
         });
         ThemeService::clearCache();
+        self::clearCache();
     }
 
     private static function deleteChunksForKey(string $key, int $keep = 0): void

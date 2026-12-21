@@ -47,7 +47,9 @@ final class Head
             return '';
         }
 
-        $version = '1.2.9';
+        // The theme manifest's asset_version is authoritative; the release
+        // version says nothing about whether an asset changed.
+        $version = rawurlencode(Theme::assetVersion());
         $navIsland = self::navIslandCss($view['tokens']['dark'] ?? []);
 
         $html = '<style id="cloudzy-vars">'

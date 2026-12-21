@@ -24,6 +24,7 @@ class ThemeController
             'themes' => $themeManager->getInstalled(),
             'activeSlug' => $themeManager->getActiveSlug(),
             'themeActive' => Takeover::active(),
+            'fullAdmin' => (bool) auth('admin')->user()?->role?->is_full_admin,
         ]);
     }
 
@@ -59,7 +60,14 @@ class ThemeController
 
     public function delete(Request $request, ThemeManager $themeManager)
     {
-        $request->validate(['slug' => ['required', 'string', 'max:50']]);
+        if (! auth('admin')->user()?->role?->is_full_admin) {
+            abort(403, 'Deleting a theme requires a full administrator account.');
+        }
+
+        $request->validate([
+            'slug' => ['required', 'string', 'max:50'],
+            'confirm_delete' => ['required', 'accepted'],
+        ]);
 
         $result = $themeManager->delete($request->input('slug'));
 
@@ -81,30 +89,53 @@ class ThemeController
 
         $themePath = base_path('themes/'.$slug);
         $zipName = $slug.'-v'.($themes[$slug]->version ?? '1.0.0').'.zip';
-        $tmpZip = storage_path('app/tmp/'.$zipName);
-
-        File::ensureDirectoryExists(dirname($tmpZip), 0755, true);
-
-        $zip = new \ZipArchive();
-        if ($zip->open($tmpZip, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+        $directory = storage_path('app/private/cloudzy-downloads');
+        File::ensureDirectoryExists($directory, 0700, true);
+        $tmpZip = tempnam($directory, 'theme-');
+        if ($tmpZip === false) {
             return back()->with('error', 'Could not create the theme archive.');
         }
 
-        $files = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($themePath, \RecursiveDirectoryIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::LEAVES_ONLY
-        );
+        try {
+            // tempnam may fall back to the system temp directory.
+            if (realpath(dirname($tmpZip)) !== realpath($directory)) {
+                return back()->with('error', 'Could not create the theme archive.');
+            }
 
-        foreach ($files as $file) {
-            if (! $file->isDir()) {
-                $filePath = $file->getRealPath();
-                $relativePath = $slug.'/'.substr($filePath, strlen($themePath) + 1);
-                $zip->addFile($filePath, $relativePath);
+            $zip = new \ZipArchive();
+            if ($zip->open($tmpZip, \ZipArchive::OVERWRITE) !== true) {
+                return back()->with('error', 'Could not create the theme archive.');
+            }
+
+            try {
+                $files = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($themePath, \RecursiveDirectoryIterator::SKIP_DOTS)
+                );
+                foreach ($files as $file) {
+                    if ($file->isLink() || ! $file->isFile()) {
+                        continue;
+                    }
+                    $path = $file->getPathname();
+                    $entry = $slug.'/'.str_replace('\\', '/', substr($path, strlen($themePath) + 1));
+                    if (! $zip->addFile($path, $entry)) {
+                        return back()->with('error', 'Could not add a file to the theme archive.');
+                    }
+                }
+            } finally {
+                $closed = $zip->close();
+            }
+
+            if (! $closed || ! is_file($tmpZip) || ! chmod($tmpZip, 0600)) {
+                return back()->with('error', 'Could not finalize the theme archive.');
+            }
+
+            $response = response()->download($tmpZip, $zipName)->deleteFileAfterSend(true);
+
+            return $response;
+        } finally {
+            if (! isset($response) && is_file($tmpZip)) {
+                unlink($tmpZip);
             }
         }
-
-        $zip->close();
-
-        return response()->download($tmpZip, $zipName)->deleteFileAfterSend(true);
     }
 }

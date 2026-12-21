@@ -2,18 +2,18 @@
 
 The admin half of the **Cloudzy** theme for [PNLCS](https://pnlcs.com): a Style Builder that generates the whole design from brand inputs, a homepage builder, brand identity fields and a style library — modeled on the workflow of [Lagom's Style Builder](https://lagom.rsstudio.net/style-builder/).
 
-Version 1.0.1 · Author GVPS · Runs inside PNLCS 1.37+ · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
+Version 1.0.2 · Author GVPS · Runs inside PNLCS 1.37+ · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
 
 ## Requirements
 
-- PNLCS 1.37.x
+- PNLCS 1.37.x or 1.38.x
 - The **Cloudzy** theme for the live preview (editing works without it; the panel tells you when the theme is inactive)
 - No database tables: everything lives in PNLCS's `addon_settings` table
 
 ## Install
 
 1. Upload the `CloudzyStudio` folder into `modules/Addons/` and the `cloudzy` theme folder into `themes/`.
-2. If an earlier Cloudzy Studio build was installed before, run `php artisan migrate --force` once as the web user — it flattens the old tables and carries your saved Looks and brand over.
+2. If upgrading from an earlier build, **back up the database first**. Run `php artisan migrate --force` once as the web user. The migration moves saved Looks into encrypted `addon_settings` storage and drops the legacy `cloudzy_*` tables.
 3. Activate the addon on **Configuration → Add-ons**, then open **Cloudzy Studio** (`/admin/cloudzy`).
 
 ## Screens
@@ -22,7 +22,7 @@ Version 1.0.1 · Author GVPS · Runs inside PNLCS 1.37+ · Requires the Cloudzy 
 - **Website** — a live drag-and-drop canvas homepage builder (sections → columns → widgets). Drag widgets from the palette onto the canvas, reorder sections and widgets, resize columns on a 12-column grid, edit text in place, use the structure tree and inspector, undo/redo, and preview at desktop/tablet/mobile widths. The draft autosaves to a session-bound preview token; **Save homepage** publishes one JSON row in `addon_settings`. History offers revision preview and restore; deleting a revision requires confirmation, and Undo after restore returns to the previously published page as an unpublished draft. An empty/reset document falls back to PNLCS's HomepageSection loop, and the first open can seed from enabled PNLCS sections.
 - The Website starter templates and section presets include live product/domain/app catalogue widgets. Imported section text, promotion prices, testimonials and stats are carried through as configured; blank starter content does not invent prices, testimonials or metrics.
 - **Brand** — Studio identity (name, mark, tagline, logo) plus the PNLCS white-label fields (company name, URL, support email, copyright, remove branding), the site logo and favicon, the Hosting mega-menu promotion editor, and the **footer manager** (description, contact/support emails, website label/URL, copyright override, and Domains/Hosting/Support/GitHub/payment visibility toggles). These write the same core settings the old Appearance tabs did, so the admin bar, emails, invoices and setup checklist keep reading them.
-- **Theme** — installed themes: activate, upload a theme ZIP (full administrator only), download or delete. Activating a theme other than Cloudzy returns Setup → Appearance to PNLCS.
+- **Theme** — activate or download installed themes. Only full administrators can upload theme ZIPs or delete themes. Deletion requires confirmation. Activating a theme other than Cloudzy returns Setup → Appearance to PNLCS.
 - **Library** — saved styles, pages and sections (apply/export/import), per-page SEO overrides for PNLCS route families, full configuration export/import, diagnostics, and the reset switch (type `RESET`).
 
 The public Hosting/Servers mega menus are data-driven: `Support/Catalog.php` lists the real visible product groups and active products with store configure deep links (server products detected by module type or VPS/dedicated/cloud keywords), and the Hosting promo card is editable on the Brand screen (text, button label/URL, on/off; stored as `nav_promo`, included in export/import). With the addon absent the theme falls back to the core hardcoded links and promo.
@@ -38,6 +38,7 @@ While the Cloudzy theme is the active theme, Cloudzy Studio **fully replaces** S
 
 - Saved and live-preview token values are checked with the PNLCS-equivalent `Style::tokenIsValid()` rules before they are printed into a style block; the preview frame accepts messages only from its same-origin parent.
 - Logo uploads are name-randomised, extension-whitelisted and only served from the `branding/cloudzy` folder; stored paths are checked for traversal.
+- Before deleting media, Studio checks for references in drafts from the current session. Drafts in other sessions are outside this check.
 
 ## Upgrade from an earlier build
 
@@ -76,11 +77,23 @@ hooks.php                client/admin head/footer assets and Appearance navigati
 
 ## Compatibility
 
+- If Studio is disabled or the Studio homepage is empty, Cloudzy falls back to the enabled PNLCS homepage sections.
 - **SSL Nav Visibility** keeps working with the rebuilt sidebar and the topbar layout (its stylesheet covers both).
 - The theme works without the addon, and the addon works without the theme being active (preview disabled, editing enabled).
 - Studio only intercepts Appearance while the Cloudzy theme is active and an admin with `manage_settings` is signed in. Switching themes or deactivating the addon restores PNLCS's core Appearance editor and routes.
 
 ## Changelog
+
+### 1.0.2 - 2026-12-21
+
+- Settings reads are memoized per request and invalidated on every write plus activation/deactivation/upgrade, clearing the Theme view-model cache through the same path. A deactivated Studio reports shipped defaults for the homepage, footer and promo, so Cloudzy falls back to PNLCS homepage sections.
+- The legacy Looks migration merges decrypted Looks through the encrypted `AddonSetting` cast, preserves existing saved-style names (collision suffixes), does not duplicate parked Looks on retry, and drops the old tables only after the merge succeeds.
+- Media deletion also scans the current session's builder drafts. Image uploads are raster-only (PNG/JPEG/WebP), detected from content, re-encoded to strip trailing bytes via GD or Imagick, and rejected when no safe processor is available.
+- Promo and footer links reject protocol-relative hosts, backslashes and control characters; the footer blog link strips query/fragment and trailing slashes before joining `/blog`.
+- Style preview `?draft=` payloads are length-capped, decoded strictly and schema-checked before token sanitization; `Page::url()` is public and applies the same hardened URL policy.
+- Theme asset versions come from `theme.json`'s `asset_version`, independent of the release version.
+- JPEG uploads without ext-exif now read EXIF orientation with a bounds-checked pure-PHP APP1/TIFF parser instead of assuming upright, and Imagick builds without `autoOrientImage` apply the known orientation explicitly; unknown orientation still proceeds unrotated.
+- Promo, footer and widget URLs share one hardened helper (`Support/Url.php`) with a conservative pure-PHP IDNA fallback (Punycode, width/dot mapping, length caps) for hosts without ext-intl.
 
 ### 1.0.1 - 2026-12-19
 

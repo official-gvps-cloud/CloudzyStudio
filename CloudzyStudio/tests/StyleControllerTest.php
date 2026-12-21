@@ -14,12 +14,14 @@ final class StyleControllerTest extends TestCase
             'light' => [
                 'primary' => 'red; } body { display: none',
                 'font_family' => 'x\"); body { display: none',
+                'heading_font_family' => "'Inter",
                 'body_bg' => '#FFFFFF',
                 'unknown_token' => 'x); body { display: none',
             ],
             'dark' => [
                 'primary' => '#2062C4',
                 'font_family' => "'Inter', system-ui, sans-serif",
+                'heading_font_family' => 'Inter"',
                 'body_bg' => 'red; } body { display: none',
             ],
         ];

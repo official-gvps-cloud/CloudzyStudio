@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
 const themeRoot = path.join(repoRoot, 'themes', 'cloudzy');
@@ -15,8 +16,40 @@ const sectionScriptsSource = fs.readFileSync(path.join(themeRoot, 'views', 'sect
 test('theme welcome restores the homepage hero globe for PNLCS sections', () => {
     assert.match(
         welcomeSource,
-        /@if\(\$czPage === null\)[\s\S]*?cdn\.jsdelivr\.net\/npm\/three@0\.160\.0\/build\/three\.min\.js[\s\S]*?\/js\/hero-globe\.js\?v=1\.2\.9/
+        /@if\(\$czPage === null\)[\s\S]*?cdn\.jsdelivr\.net\/npm\/three@0\.160\.0\/build\/three\.min\.js[\s\S]*?\/js\/hero-globe\.js\?v=[^"]+"/
     );
+    const globeVersion = welcomeSource.match(/\/js\/hero-globe\.js\?v=([^"]+)"/)[1];
+    assert.ok(welcomeSource.includes(`/css/theme.css?v=${globeVersion}"`));
+});
+
+test('legacy Appearance hashes only navigate to a different Studio screen', () => {
+    const layout = fs.readFileSync(path.join(__dirname, '../resources/views/admin/layout.blade.php'), 'utf8');
+    assert.doesNotMatch(layout, /session\('(success|error)'\)/);
+    const script = layout.match(/<script>([\s\S]*?)<\/script>/)[1]
+        .replace(/\{\{ route\('cloudzy\.admin\.(\w+)'\) \}\}/g, 'https://example.test/admin/cloudzy/$1');
+    const redirects = [];
+    for (const hash of ['#themes', '#constructor', '#unknown', '#builder']) {
+        const location = new URL('https://example.test/admin/cloudzy/theme/?tab=1' + hash);
+        location.replace = url => redirects.push(url);
+        vm.runInNewContext(script, { window: { location }, URL });
+    }
+    assert.deepEqual(redirects, ['https://example.test/admin/cloudzy/website']);
+});
+
+test('Appearance links retain the sidebar icon and get one Studio label', () => {
+    const hooks = fs.readFileSync(path.join(__dirname, '../hooks.php'), 'utf8');
+    const script = hooks.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const icon = {};
+    const links = [icon, null].map(child => ({
+        textContent: 'Appearance',
+        getAttribute() {},
+        setAttribute() {},
+        querySelector: () => child,
+        prepend(node) { this.icon = node; },
+    }));
+    vm.runInNewContext(script, { document: { querySelectorAll: () => links, querySelector: () => null } });
+    assert.equal(links[0].icon, icon);
+    for (const link of links) assert.equal(link.textContent.trim(), 'Cloudzy Studio');
 });
 
 test('theme keeps the Linode OS source select at a 1px footprint despite form-control sizing', () => {
@@ -78,11 +111,14 @@ test('website CSS uses readable accent tokens and dark-specific fixes for the fr
     assert.match(websiteCssSource, /\.czw-page-domain__tld\s*\{[^}]*background:\s*var\(--theme-input-bg/s);
 });
 
-test('Cloudzy FAQ keeps its plus/minus toggle and hides the core chevron', () => {
-    assert.match(faqViewSource, /aria-expanded="false" aria-controls=/);
+test('Cloudzy FAQ uses native disclosures and exposes answers in the editor', () => {
+    const widget = fs.readFileSync(path.join(themeRoot, 'views', 'page', 'widget.blade.php'), 'utf8');
+    for (const view of [faqViewSource, widget]) {
+        assert.match(view, /<details class="faq__item"[^>]*\$czEdit[^>]* open [^>]*>[\s\S]*?<summary class="faq__question"[\s\S]*?class="faq__answer"[\s\S]*?<\/details>/);
+    }
     assert.doesNotMatch(faqViewSource, /ri-arrow-down-s-line|x-data=|x-show=/);
     assert.match(websiteCssSource, /\.faq__question\s*>\s*i\s*\{\s*display:\s*none\s*!important;\s*\}/);
     assert.match(websiteCssSource, /\.faq__question::after\s*\{\s*content:\s*"\+";/);
-    assert.match(websiteCssSource, /\.faq__item\.open \.faq__question::after\s*\{\s*content:\s*"−";/);
-    assert.match(sectionScriptsSource, /question\.setAttribute\('aria-expanded', isOpen \? 'true' : 'false'\)/);
+    assert.match(websiteCssSource, /\.faq__item\[open\]\s*(?:>\s*)?\.faq__question::after\s*\{\s*content:\s*"−";/);
+    assert.doesNotMatch(sectionScriptsSource, /question\.setAttribute\('aria-expanded'/);
 });

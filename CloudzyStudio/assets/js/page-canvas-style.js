@@ -17,8 +17,8 @@
     };
     var boxLengths = {};
     ['t', 'r', 'b', 'l'].forEach(function (side) {
-        boxLengths['--czw-el-pad-' + side] = { px: [0, 240], rem: [0, 15], em: [0, 15], '%': [0, 100] };
-        boxLengths['--czw-el-mar-' + side] = { px: [-240, 240], rem: [-15, 15], em: [-15, 15], '%': [-100, 100] };
+        boxLengths['--czw-el-pad-' + side] = { px: [0, 160], rem: [0, 10] };
+        boxLengths['--czw-el-mar-' + side] = { px: [0, 160], rem: [0, 10] };
     });
     var allowedProperties = Object.assign({}, simpleLengths, boxLengths, {
         '--czw-el-color': 'color',
@@ -53,9 +53,9 @@
 
     function validValue(property, value) {
         if (typeof value !== 'string' || value.length === 0 || value.length > 48) { return false; }
+        if (!Object.hasOwn(allowedProperties, property)) { return false; }
         var rule = allowedProperties[property];
-        if (!rule) { return false; }
-        if (rule === 'color') { return /^#(?:[\da-f]{3}|[\da-f]{6}|[\da-f]{8})$/i.test(value); }
+        if (rule === 'color') { return /^#?(?:[\da-f]{3}|[\da-f]{6})$/i.test(value); }
         if (rule === 'opacity' || rule === 'scale') {
             if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(value)) { return false; }
             var number = Number(value);
@@ -77,7 +77,20 @@
 
         var vars = {};
         Object.keys(data.vars).forEach(function (property) {
-            if (validValue(property, data.vars[property])) { vars[property] = data.vars[property]; }
+            var value = data.vars[property];
+            if (!validValue(property, value)) { return; }
+            if (allowedProperties[property] === 'color') {
+                var hex = value.replace(/^#/, '').toLowerCase();
+                value = '#' + (hex.length === 3 ? hex.replace(/./g, '$&$&') : hex);
+            }
+            vars[property] = value;
+        });
+        // Page::box drops the entire box when any side is invalid.
+        ['--czw-el-pad-', '--czw-el-mar-'].forEach(function (prefix) {
+            var sides = ['t', 'r', 'b', 'l'].map(function (side) { return prefix + side; });
+            if (sides.some(function (key) { return Object.hasOwn(data.vars, key) && !Object.hasOwn(vars, key); })) {
+                sides.forEach(function (key) { delete vars[key]; });
+            }
         });
         var classes = data.classes.filter(function (name) {
             return typeof name === 'string' && fixedClasses.has(name);

@@ -511,16 +511,26 @@ final class Page
         return in_array($value, ['left', 'center', 'right'], true) ? (string) $value : 'left';
     }
 
-    private static function url(mixed $value): string
+    /**
+     * One URL policy for widget links: anchor, root-relative single slash,
+     * or a valid http(s) URL. Unicode paths, IDN hosts and literal spaces in
+     * the path are preserved; protocol-relative hosts, backslashes, control
+     * characters, unsafe schemes and non-scalar values fall back to '#'.
+     */
+    public static function url(mixed $value): string
     {
-        $url = trim((string) $value);
-        if ($url === '') {
+        $raw = is_scalar($value) ? (string) $value : '';
+        if (preg_match('/\p{Cc}/u', $raw) !== 0 || str_contains($raw, '\\')) {
             return '#';
         }
-        if ((str_starts_with($url, '/') && ! str_starts_with($url, '//')) || str_starts_with($url, '#')) {
+        $url = trim($raw, ' ');
+        if ($url === '' || str_starts_with($url, '//')) {
+            return '#';
+        }
+        if (str_starts_with($url, '#') || str_starts_with($url, '/')) {
             return mb_substr($url, 0, 500);
         }
-        if (preg_match('#^https?://#i', $url) === 1) {
+        if (Url::isSafeHttpUrl($url)) {
             return mb_substr($url, 0, 500);
         }
 
@@ -529,16 +539,19 @@ final class Page
 
     private static function imageSrc(string $src): string
     {
-        $src = trim($src);
-        if ($src === '') {
+        if (preg_match('/\p{Cc}/u', $src) !== 0 || str_contains($src, '\\')) {
             return '';
         }
-        if (preg_match('#^https?://#i', $src) === 1) {
+        $src = trim($src, ' ');
+        if ($src === '' || str_starts_with($src, '//')) {
+            return '';
+        }
+        if (Url::isSafeHttpUrl($src)) {
             return mb_substr($src, 0, 500);
         }
         $path = Branding::safeStoredPath(ltrim($src, '/'));
 
-        return $path;
+        return $path !== '' ? mb_substr($path, 0, 500) : '';
     }
 
     private static function sanitizeHtml(string $html): string
@@ -651,20 +664,29 @@ final class Page
 
     private static function sanitizeHtmlUrl(string $url): ?string
     {
-        $url = trim(html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        if ($url === '' || preg_match('/[\x00-\x20\x7f]/', $url) === 1 || str_contains($url, '\\')) {
+        $url = html_entity_decode($url, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if (preg_match('/\p{Cc}/u', $url) !== 0 || str_contains($url, '\\')) {
+            return null;
+        }
+        $url = trim($url, ' ');
+        if ($url === '' || str_starts_with($url, '//')) {
+            return null;
+        }
+        if (str_starts_with($url, '#') || str_starts_with($url, '/') || Url::isSafeHttpUrl($url)) {
+            return mb_substr($url, 0, 2000);
+        }
+        if (preg_match('#^(?:mailto|tel):#i', $url) === 1) {
+            return mb_substr($url, 0, 2000);
+        }
+        try {
+            $scheme = parse_url($url, PHP_URL_SCHEME);
+        } catch (\Throwable) {
             return null;
         }
 
-        $scheme = parse_url($url, PHP_URL_SCHEME);
-        if (is_string($scheme) && ! in_array(strtolower($scheme), ['http', 'https', 'mailto', 'tel'], true)) {
-            return null;
-        }
-        if (! is_string($scheme) && str_starts_with($url, '//')) {
-            return null;
-        }
-
-        return mb_substr($url, 0, 2000);
+        // Legacy rich text often carries scheme-less relative links; keep
+        // them, but a parsed non-http scheme is still an unsafe destination.
+        return $scheme === null || $scheme === false ? mb_substr($url, 0, 2000) : null;
     }
 
     private static function sanitizeBackground(string $value): string

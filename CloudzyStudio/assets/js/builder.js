@@ -36,6 +36,45 @@
     // stale token set over a fresh one.
     var requestSeq = 0;
     var previewSeq = 0;
+    var colorKeys = new Set(('primary primary_light primary_dark accent accent_dark nav_bg sidebar_bg sidebar_text '
+        + 'body_bg card_bg border_color text_color muted_color footer_bg hero_bg_start hero_bg_mid hero_bg_end '
+        + 'welcome_accent welcome_primary welcome_secondary table_header_bg success danger warning info link_color '
+        + 'link_hover_color heading_color card_shadow input_bg input_border input_focus_border badge_bg overlay_bg').split(' '));
+    var tokenKeys = new Set();
+    var utf8 = new TextEncoder();
+
+    function record(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
+
+    function hexColor(value) {
+        var hex = value.trim().replace(/^#/, '');
+        if (/^[a-f\d]{3}$/i.test(hex)) { hex = hex.replace(/./g, '$&$&'); }
+        return /^[a-f\d]{6}$/i.test(hex) ? '#' + hex.toLowerCase() : '';
+    }
+
+    function validToken(key, value) {
+        if (!tokenKeys.has(key) || typeof value !== 'string' || !value.trim()
+            || !/^[\p{L}\p{N} #%.,()'"+*\/_-]+$/u.test(value) || utf8.encode(value).length > 200
+            || /\/\*|\*\/|(?:url|expression)\s*\(/i.test(value)
+            || (value.match(/'/g) || []).length % 2 || (value.match(/"/g) || []).length % 2) { return false; }
+        var depth = 0;
+        for (var ch of value) {
+            if (ch === '(') { depth++; }
+            else if (ch === ')' && --depth < 0) { return false; }
+        }
+        return depth === 0 && (!colorKeys.has(key)
+            || /^(?:#[0-9a-fA-F]{3,4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|[a-zA-Z]{3,20}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|var)\([A-Za-z0-9\s.,%/#()+-]*\))$/.test(value));
+    }
+
+    function checkedSchemes(data) {
+        if (!record(data) || !record(data.light) || !record(data.dark)) { return null; }
+        var result = { light: {}, dark: {} };
+        ['light', 'dark'].forEach(function (mode) {
+            Object.keys(data[mode]).forEach(function (key) {
+                if (validToken(key, data[mode][key])) { result[mode][key] = data[mode][key].trim(); }
+            });
+        });
+        return result;
+    }
 
     function collectInputs() {
         var inputs = {};
@@ -70,19 +109,14 @@
     // Apply the fetched tokens to the live preview only after the server has
     // applied the same key/value allowlist used for persisted styles.
     function postTokens(base) {
-        if (!iframeWindow() || !base || !base.light) { return; }
-        var tokens = { light: {}, dark: {} };
-        ['light', 'dark'].forEach(function (mode) {
-            Object.keys(base[mode] || {}).forEach(function (key) {
-                tokens[mode][key] = base[mode][key];
-            });
-        });
+        var tokens = checkedSchemes(base);
+        if (!iframeWindow() || !tokens) { return; }
         form.querySelectorAll('[data-cz-token-input]').forEach(function (field) {
             var container = field.closest('[data-cz-var]');
             if (!container) { return; }
             var key = container.getAttribute('data-token');
             var mode = container.getAttribute('data-scheme');
-            if (tokens[mode] && field.value !== container.getAttribute('data-generated')) {
+            if (Object.hasOwn(tokens, mode) && validToken(key, field.value) && field.value !== container.getAttribute('data-generated')) {
                 tokens[mode][key] = field.value;
             }
         });
@@ -102,8 +136,9 @@
             credentials: 'same-origin'
         })
             .then(function (response) { return response.ok ? response.json() : null; })
+            .then(checkedSchemes)
             .then(function (safeTokens) {
-                if (!safeTokens || seq !== previewSeq || !safeTokens.light || !safeTokens.dark) { return; }
+                if (!safeTokens || seq !== previewSeq) { return; }
                 var win = iframeWindow();
                 if (win) { win.postMessage({ type: 'cloudzy-style', tokens: safeTokens, theme: scheme }, window.location.origin); }
             })
@@ -129,8 +164,9 @@
             credentials: 'same-origin',
         })
             .then(function (response) { return response.ok ? response.json() : null; })
+            .then(checkedSchemes)
             .then(function (data) {
-                if (!data || !data.light || seq !== requestSeq) { return; }
+                if (!data || seq !== requestSeq) { return; }
                 lastGenerated = data;
                 applyGenerated(data);
                 postTokens(data);
@@ -168,6 +204,8 @@
     }
 
     function scheduleRefresh() {
+        requestSeq++;
+        previewSeq++;
         if (debounceTimer) { window.clearTimeout(debounceTimer); }
         debounceTimer = window.setTimeout(refreshGenerated, 200);
     }
@@ -178,13 +216,15 @@
             // A preset refills the Quick inputs with its own values before
             // the engine call, so what the admin sees is what is derived.
             if (field.matches('[data-cz-preset]')) {
-                var presetValues = JSON.parse(field.getAttribute('data-preset-inputs') || 'null');
-                if (presetValues) {
+                var presetValues;
+                try { presetValues = JSON.parse(field.getAttribute('data-preset-inputs')); } catch (e) { return; }
+                if (record(presetValues)) {
                     Object.keys(presetValues).forEach(function (key) {
+                        if (!/^[a-z0-9_]+$/i.test(key) || !['string', 'number'].includes(typeof presetValues[key])) { return; }
                         var input = form.querySelector('input[name="inputs[' + key + ']"], select[name="inputs[' + key + ']"]');
                         if (input) {
                             input.value = presetValues[key];
-                            if (input.type === 'range' || input.type === 'number') { input.value = presetValues[key]; }
+                            syncPicker(input);
                         }
                     });
                 }
@@ -196,14 +236,22 @@
         }
     });
 
-    /* Colour pickers mirror their text field. Escape CSS.escape-style for
-       attribute selectors that contain [ and ] (inputs[primary], …). */
+    /* Mirror typed, picked and preset colours without overwriting partial input. */
+    var pickers = new WeakMap();
+    function syncPicker(input) {
+        var picker = pickers.get(input);
+        if (!picker) { return; }
+        var color = hexColor(input.value);
+        if (color) { picker.value = color; }
+    }
     form.querySelectorAll('[data-cz-color-for]').forEach(function (picker) {
+        var target = form.elements.namedItem(picker.getAttribute('data-cz-color-for'));
+        if (!target) { return; }
+        pickers.set(target, picker);
+        syncPicker(target);
+        target.addEventListener('input', function () { syncPicker(target); });
+        target.addEventListener('change', function () { syncPicker(target); });
         picker.addEventListener('input', function () {
-            var name = picker.getAttribute('data-cz-color-for') || '';
-            var escaped = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
-            var target = form.querySelector('input[name="' + escaped + '"]');
-            if (!target) { return; }
             target.value = picker.value;
             target.dispatchEvent(new Event('input', { bubbles: true }));
             target.dispatchEvent(new Event('change', { bubbles: true }));
@@ -216,20 +264,10 @@
             var container = field.closest('[data-cz-var]');
             if (!container) { return; }
             var generated = container.getAttribute('data-generated');
+            field.setCustomValidity(validToken(container.getAttribute('data-token'), field.value) ? '' : 'Enter a valid style value.');
             if (field.value === generated) { delete field.dataset.dirty; } else { field.dataset.dirty = '1'; }
             container.classList.toggle('is-modified', field.value !== generated);
             schedulePreviewPush();
-        });
-    });
-    form.querySelectorAll('[data-cz-var] input[type="color"]').forEach(function (picker) {
-        picker.addEventListener('input', function () {
-            var container = picker.closest('[data-cz-var]');
-            if (!container) { return; }
-            var field = container.querySelector('[data-cz-token-input]');
-            if (field) {
-                field.value = picker.value;
-                field.dispatchEvent(new Event('input', { bubbles: true }));
-            }
         });
     });
 
@@ -241,6 +279,7 @@
             var field = container.querySelector('[data-cz-token-input]');
             if (!field) { return; }
             field.value = container.getAttribute('data-generated');
+            field.setCustomValidity('');
             delete field.dataset.dirty;
             container.classList.remove('is-modified');
             var picker = container.querySelector('input[type="color"]');
@@ -293,13 +332,7 @@
                 pages.querySelectorAll('button').forEach(function (other) {
                     other.classList.toggle('is-active', other === button);
                 });
-                var url = button.getAttribute('data-page') === 'dashboard'
-                    ? pages.getAttribute('data-base-url')
-                    : pages.getAttribute('data-base-url').replace(/\/dashboard$/, '/' + button.getAttribute('data-page'));
-                if (previewUrl) { previewUrl.textContent = url; }
-                if (previewFrame) {
-                    previewFrame.src = url;
-                }
+                reloadPreviewShell(collectLayout().navigation || 'sidebar');
             });
         });
     }
@@ -421,6 +454,7 @@
 
     var scheduledPush = null;
     function schedulePreviewPush() {
+        previewSeq++;
         if (scheduledPush) { window.clearTimeout(scheduledPush); }
         scheduledPush = window.setTimeout(pushToPreview, 120);
     }
@@ -429,7 +463,10 @@
     lastGenerated = { light: {}, dark: {} };
     form.querySelectorAll('[data-cz-var]').forEach(function (container) {
         var mode = container.getAttribute('data-scheme');
-        lastGenerated[mode][container.getAttribute('data-token')] = container.getAttribute('data-generated');
+        var key = container.getAttribute('data-token');
+        if (!Object.hasOwn(lastGenerated, mode) || !/^[a-z][a-z0-9_]*$/.test(key)) { return; }
+        tokenKeys.add(key);
+        lastGenerated[mode][key] = container.getAttribute('data-generated');
     });
 
     /* The tokens endpoint URL is rendered by the view. */

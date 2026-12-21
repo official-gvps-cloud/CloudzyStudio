@@ -2,6 +2,23 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const policy = require('../assets/js/page-canvas-style.js');
 
+test('canvas matches Page::box bounds and Palette::normalize hex formats', () => {
+    const sanitize = vars => policy.sanitizeStyleMessage({type: 'style', kind: 'widget', id: 'w', vars, classes: []}).vars;
+    for (const box of ['pad', 'mar']) {
+        const keys = ['t', 'r', 'b', 'l'].map(side => `--czw-el-${box}-${side}`);
+        const valid = Object.fromEntries(keys.map((key, i) => [key, ['0px', '160px', '10rem', '0.25rem'][i]]));
+        assert.deepEqual(sanitize(valid), valid);
+        for (const bad of ['-1px', '161px', '10.01rem', '2em', '10%', '0', '1vw']) {
+            assert.deepEqual(sanitize({...valid, [keys[2]]: bad}), {});
+        }
+    }
+    for (const key of ['color', 'bg', 'hover-color', 'hover-bg'].map(k => '--czw-el-' + k)) {
+        for (const hex of ['AbC', '#abc', '#AABBCC']) assert.deepEqual(sanitize({[key]: hex}), {[key]: '#aabbcc'});
+        for (const bad of ['#12345678', '#abcd', 'red', 'rgb(0,0,0)']) assert.deepEqual(sanitize({[key]: bad}), {});
+    }
+    assert.deepEqual(sanitize({constructor: '1px', toString: '1px'}), {});
+});
+
 test('accepts structured allowlisted style values and classes', () => {
     const result = policy.sanitizeStyleMessage({
         type: 'style',

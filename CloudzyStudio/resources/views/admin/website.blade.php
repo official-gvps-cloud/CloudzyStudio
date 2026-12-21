@@ -28,6 +28,7 @@
      data-reset-url="{{ route('cloudzy.admin.website.reset') }}"
      data-seed-url="{{ route('cloudzy.admin.website.seed') }}"
      data-draft-url="{{ route('cloudzy.admin.website.draft') }}"
+     data-draft-token="{{ $draftToken ?? '' }}"
      data-upload-url="{{ route('cloudzy.admin.website.upload') }}"
      data-media-url="{{ route('cloudzy.admin.website.media') }}"
      data-media-delete-url="{{ route('cloudzy.admin.website.media.delete', ['name' => '__NAME__']) }}"
@@ -82,7 +83,7 @@
     </div>
 
     @if($loadedLibraryDraft ?? false)
-        <div class="cza-flash" data-cz-library-draft-banner>This Library item is an unpublished draft. Save homepage to publish it; Undo returns to the previous published page.</div>
+        <div class="cza-flash" data-cz-library-draft-banner>Draft resumed. Save homepage to publish changes; Undo returns to the previously published page.</div>
     @elseif($seeded)
         <div class="cza-flash" data-cz-seed-banner>This is a draft taken from your enabled homepage sections. Save to switch the public homepage onto it; Reset discards the draft.</div>
     @elseif($repairedPlaceholders ?? false)

@@ -3,6 +3,7 @@
 namespace Modules\Addons\CloudzyStudio\Tests;
 
 use Modules\Addons\CloudzyStudio\Support\Page;
+use Modules\Addons\CloudzyStudio\Support\Url;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -10,6 +11,29 @@ use PHPUnit\Framework\TestCase;
  */
 class PageTest extends TestCase
 {
+    public function test_widget_urls_reject_ambiguous_hosts_and_unsafe_schemes(): void
+    {
+        $unsafe = [
+            '//host', '/\\host', "/\n/host", "\n/path", 'javascript:alert(1)',
+            'data:text/html,bad', 'https://', 'https://bad host/path',
+            'https://example.test/\\path', 'ftp://example.test/file', [],
+        ];
+        foreach ($unsafe as $url) {
+            $this->assertSame('#', Page::url($url));
+        }
+
+        $safe = [
+            '/path', '/über uns', '#anchor', '#über uns',
+            'http://example.test', 'https://example.test/path?a=1&b=2',
+            'https://example.test/über uns?q=hello world#a b',
+            'https://例え.テスト/パス', 'https://bücher.example/über uns',
+            'https://xn--r8jz45g.xn--zckzah/path',
+        ];
+        foreach ($safe as $url) {
+            $this->assertSame($url, Page::url($url));
+        }
+    }
+
     public function test_empty_document_is_inactive(): void
     {
         $this->assertFalse(Page::isActive(null));
@@ -177,6 +201,36 @@ class PageTest extends TestCase
         $this->assertStringContainsString('<ul><li>one</li></ul>', $html);
     }
 
+    public function test_html_widget_keeps_unicode_idn_space_and_contact_links(): void
+    {
+        $clean = Page::sanitize([
+            'sections' => [[
+                'layout' => 'full',
+                'columns' => [[
+                    'widgets' => [[
+                        'type' => 'html',
+                        'props' => [
+                            'html' => '<a href="https://例え.テスト/パス">idn</a>'
+                                .'<a href="https://example.test/über uns">space</a>'
+                                .'<a href="mailto:hello@example.test">mail</a>'
+                                .'<a href="tel:+15551234567">phone</a>'
+                                .'<a href="docs/my page">relative</a>'
+                                .'<a href="https://bad host/path">bad</a>',
+                        ],
+                    ]],
+                ]],
+            ]],
+        ]);
+
+        $html = $clean['sections'][0]['columns'][0]['widgets'][0]['props']['html'];
+        $this->assertStringContainsString('<a href="https://例え.テスト/パス">idn</a>', $html);
+        $this->assertStringContainsString('<a href="https://example.test/über uns">space</a>', $html);
+        $this->assertStringContainsString('<a href="mailto:hello@example.test">mail</a>', $html);
+        $this->assertStringContainsString('<a href="tel:+15551234567">phone</a>', $html);
+        $this->assertStringContainsString('<a href="docs/my page">relative</a>', $html);
+        $this->assertStringContainsString('<a>bad</a>', $html);
+    }
+
     public function test_image_src_rejects_path_traversal(): void
     {
         $clean = Page::sanitize([
@@ -202,7 +256,13 @@ class PageTest extends TestCase
                 'columns' => [[
                     'widgets' => [
                         ['type' => 'image', 'props' => ['src' => 'branding/cloudzy/page-1.png', 'alt' => 'a']],
-                        ['type' => 'image', 'props' => ['src' => 'https://cdn.example/a.png', 'alt' => 'b']],
+                        ['type' => 'image', 'props' => ['src' => 'branding/cloudzy/画像 1.png', 'alt' => 'b']],
+                        ['type' => 'image', 'props' => ['src' => 'https://cdn.example/a.png', 'alt' => 'c']],
+                        ['type' => 'image', 'props' => ['src' => 'https://例え.テスト/画像 1.png', 'alt' => 'd']],
+                        ['type' => 'image', 'props' => ['src' => '//cdn.example/a.png', 'alt' => 'e']],
+                        ['type' => 'image', 'props' => ['src' => 'https://cdn.example/a\\b.png', 'alt' => 'f']],
+                        ['type' => 'image', 'props' => ['src' => 'branding\\cloudzy\\page.png', 'alt' => 'g']],
+                        ['type' => 'image', 'props' => ['src' => 'branding/cloudzy/a\\..\\b.png', 'alt' => 'h']],
                     ],
                 ]],
             ]],
@@ -210,7 +270,62 @@ class PageTest extends TestCase
 
         $widgets = $clean['sections'][0]['columns'][0]['widgets'];
         $this->assertSame('branding/cloudzy/page-1.png', $widgets[0]['props']['src']);
-        $this->assertSame('https://cdn.example/a.png', $widgets[1]['props']['src']);
+        $this->assertSame('branding/cloudzy/画像 1.png', $widgets[1]['props']['src']);
+        $this->assertSame('https://cdn.example/a.png', $widgets[2]['props']['src']);
+        $this->assertSame('https://例え.テスト/画像 1.png', $widgets[3]['props']['src']);
+        $this->assertSame('', $widgets[4]['props']['src']);
+        $this->assertSame('', $widgets[5]['props']['src']);
+        $this->assertSame('', $widgets[6]['props']['src']);
+        $this->assertSame('', $widgets[7]['props']['src']);
+    }
+
+    public function test_no_intl_hostname_fallback_is_conservative_with_lengths(): void
+    {
+        foreach (['例え.テスト', 'bücher.example', 'xn--r8jz45g.xn--zckzah', 'example.test.', 'localhost'] as $host) {
+            $this->assertNotNull(Url::asciiHost($host, true), $host);
+        }
+
+        $maxHost = str_repeat('a', 63).'.'.str_repeat('b', 63).'.'.str_repeat('c', 63).'.'.str_repeat('d', 61);
+        $tooLongHost = $maxHost.'.xx';
+        $unsafe = [
+            '', '.', '..', 'example..', '.example', 'bad host', '-bad.example',
+            'bad-.example', 'a_b.example', str_repeat('a', 64).'.example', $tooLongHost,
+        ];
+        foreach ($unsafe as $host) {
+            $this->assertNull(Url::asciiHost($host, true), $host);
+        }
+        $this->assertSame($maxHost, Url::asciiHost($maxHost, true));
+    }
+
+    public function test_no_intl_fallback_validates_existing_ace_labels_like_idna(): void
+    {
+        foreach (['xn--bcher-kva.example', 'xn--fiqs8s', 'example.com'] as $host) {
+            $this->assertNotNull(Url::asciiHost($host, true), $host);
+        }
+
+        foreach (['xn--aaaa', 'xn--', 'xn--%', 'xn--bcher-kva.xn--aaaa.example'] as $host) {
+            $this->assertNull(Url::asciiHost($host, true), $host);
+        }
+    }
+
+    public function test_widget_urls_share_the_hardened_url_helper_with_settings(): void
+    {
+        $cases = [
+            'https://bücher.example/über uns' => 'https://bücher.example/über uns',
+            'https://example。com/x' => 'https://example。com/x',
+            'https://xn--r8jz45g.xn--zckzah/パス' => 'https://xn--r8jz45g.xn--zckzah/パス',
+            '/un' => '/un',
+            '#anchor' => '#anchor',
+            '//host' => '#',
+            'javascript:alert(1)' => '#',
+            'https://bad host/' => '#',
+            'https://' => '#',
+            '' => '#',
+            'ftp://example.test/file' => '#',
+        ];
+        foreach ($cases as $url => $expected) {
+            $this->assertSame($expected, Page::url($url), $url);
+        }
     }
 
     public function test_layout_column_count_is_enforced(): void

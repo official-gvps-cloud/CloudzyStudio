@@ -2,6 +2,7 @@
 
 namespace Modules\Addons\CloudzyStudio\Tests;
 
+use App\Services\ThemeService;
 use Modules\Addons\CloudzyStudio\Support\Palette;
 use Modules\Addons\CloudzyStudio\Support\Style;
 use PHPUnit\Framework\TestCase;
@@ -87,6 +88,33 @@ final class StyleTest extends TestCase
         $this->assertTrue(Style::tokenIsValid('primary', 'var(--x)'));
         $this->assertTrue(Style::tokenIsValid('font_family', "'Inter', system-ui, sans-serif"));
         $this->assertFalse(Style::tokenIsValid('font_family', str_repeat('x', 201)));
+    }
+
+    public function test_font_and_text_tokens_reject_broken_css(): void
+    {
+        foreach (['font_family', 'heading_font_family', 'shadow_sm'] as $key) {
+            foreach ([
+                "'Inter", 'Inter"', "'Inter\", serif", 'Inter\\', 'Inter/*', '*/Inter',
+                "Inter\tSans", "Inter\nSans", "Inter\rSans", "Inter\0", "Inter\n",
+                'URL (x)', 'expression (x)', 'calc(1rem', ')(plain)', 'Inter!important',
+                str_repeat('字', 67),
+            ] as $value) {
+                $this->assertFalse(Style::tokenIsValid($key, $value), "$key: ".json_encode($value));
+            }
+        }
+    }
+
+    public function test_token_validation_matches_core_for_fonts_sizes_and_colours(): void
+    {
+        foreach ([
+            'font_family' => ["'Inter", '"Inter', "'Inter', \"宋体\", sans-serif", 'url (x)', 'abc\\def'],
+            'font_size_base' => ['calc(100% - var(--gap))', 'calc(2rem + 3px', '12px/*x*/'],
+            'primary' => ['#abcd', '#12345678', 'hwb(0 0% 0%)', 'rgb(1,2,3) extra', 'ab', 'var(--x)'],
+        ] as $key => $values) {
+            foreach ($values as $value) {
+                $this->assertSame(ThemeService::isValidTokenValue($key, $value), Style::tokenIsValid($key, $value), $value);
+            }
+        }
     }
 
     public function test_css_naming_follows_the_core_rule(): void

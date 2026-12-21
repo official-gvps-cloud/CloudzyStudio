@@ -43,19 +43,13 @@ final class Draft
     {
         $drafts = self::all();
 
-        if (is_string($token) && preg_match('/^[a-f0-9]{24}$/', $token) && isset($drafts[$token]) && is_array($drafts[$token])) {
-            $drafts[$token]['document'] = Page::sanitize($document);
-            $drafts[$token]['at'] = time();
-            self::prune($drafts);
-            self::store($drafts);
-
-            return $token;
+        if ($token === null || ! isset($drafts[$token])) {
+            $token = bin2hex(random_bytes(12));
         }
 
-        $token = bin2hex(random_bytes(12));
-        $drafts[$token] = ['document' => Page::sanitize($document), 'at' => time()];
-        self::prune($drafts);
-        self::store($drafts);
+        // Newest first, including multiple writes during the same second.
+        $drafts = [$token => ['document' => Page::sanitize($document), 'at' => time()]] + $drafts;
+        self::store(array_slice($drafts, 0, self::MAX_DRAFTS, true));
 
         return $token;
     }
@@ -67,22 +61,15 @@ final class Draft
      */
     public static function get(string $token): ?array
     {
-        if (! preg_match('/^[a-f0-9]{24}$/', $token)) {
-            return null;
-        }
-        $drafts = self::all();
-        $entry = $drafts[$token] ?? null;
-        if (! is_array($entry) || ! is_array($entry['document'] ?? null)) {
-            return null;
-        }
-        if ((int) ($entry['at'] ?? 0) + self::TTL_SECONDS < time()) {
-            unset($drafts[$token]);
-            self::store($drafts);
+        $entry = self::all()[$token] ?? null;
 
-            return null;
-        }
+        return $entry === null ? null : Page::sanitize($entry['document']);
+    }
 
-        return Page::sanitize($entry['document']);
+    /** @return list<array<string, mixed>> Current session only, for media reference checks. */
+    public static function documents(): array
+    {
+        return array_column(self::all(), 'document');
     }
 
     /**
@@ -96,7 +83,26 @@ final class Draft
             return [];
         }
 
-        return is_array($raw) ? $raw : [];
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $cutoff = time() - self::TTL_SECONDS;
+        $valid = [];
+        foreach ($raw as $token => $entry) {
+            if (is_string($token) && preg_match('/\A[a-f0-9]{24}\z/', $token)
+                && is_array($entry) && is_int($entry['at'] ?? null) && $entry['at'] > $cutoff
+                && ($entry['document']['schema'] ?? null) === Page::SCHEMA
+                && is_array($entry['document']['sections'] ?? null)
+                && array_is_list($entry['document']['sections'])) {
+                $valid[$token] = $entry;
+            }
+        }
+        if (count($valid) !== count($raw)) {
+            self::store($valid);
+        }
+
+        return $valid;
     }
 
     /**
@@ -110,22 +116,4 @@ final class Draft
         }
     }
 
-    /**
-     * Drop expired entries and cap the list to the newest few.
-     *
-     * @param  array<string, array{document: array<string, mixed>, at: int}>  $drafts
-     */
-    private static function prune(array &$drafts): void
-    {
-        $cutoff = time() - self::TTL_SECONDS;
-        foreach ($drafts as $token => $entry) {
-            if (! is_array($entry) || (int) ($entry['at'] ?? 0) < $cutoff) {
-                unset($drafts[$token]);
-            }
-        }
-        if (count($drafts) > self::MAX_DRAFTS) {
-            uasort($drafts, fn ($a, $b) => ((int) ($b['at'] ?? 0)) <=> ((int) ($a['at'] ?? 0)));
-            $drafts = array_slice($drafts, 0, self::MAX_DRAFTS, true);
-        }
-    }
 }

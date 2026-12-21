@@ -1,8 +1,10 @@
 <?php
 
+use App\Models\AddonSetting;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Modules\Addons\CloudzyStudio\Support\Settings;
 
 /**
  * Cloudzy Studio keeps everything in core's addon_settings table. The
@@ -23,29 +25,54 @@ return new class extends Migration
 
         $legacy = [];
         foreach (DB::table('cloudzy_looks')->orderBy('name')->get() as $row) {
-            $payload = json_decode((string) $row->payload, true);
-            if (is_array($payload)) {
-                $legacy[] = [
-                    'name' => (string) $row->name,
-                    'saved_at' => $row->created_at ?? null,
-                    'payload' => $payload,
-                ];
+            if ($row->payload === null) {
+                continue;
             }
+            $payload = json_decode($row->payload, true, Settings::MAX_IMPORT_DEPTH, JSON_THROW_ON_ERROR);
+            if (! is_array($payload)) {
+                throw new RuntimeException("Invalid Cloudzy Studio Look payload in cloudzy_looks row {$row->id}.");
+            }
+            $legacy[] = [
+                'name' => (string) $row->name,
+                'saved_at' => $row->created_at ?? null,
+                'payload' => $payload,
+            ];
         }
 
         if ($legacy !== []) {
-            $existing = DB::table('addon_settings')
-                ->where('addon', 'cloudzy_studio')
-                ->where('setting', 'legacy_looks')
-                ->value('value');
-            $existing = json_decode((string) $existing, true);
-            $merged = array_merge(is_array($existing['legacy'] ?? null) ? $existing['legacy'] : [], $legacy);
-            DB::table('addon_settings')->updateOrCreate(
-                ['addon' => 'cloudzy_studio', 'setting' => 'legacy_looks'],
-                ['value' => json_encode(['schema' => 2, 'legacy' => $merged], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]
+            // The core cast reads encrypted and pre-encryption rows. Fail before
+            // dropping the source tables if the parked document is unreadable.
+            $raw = AddonSetting::getSetting('cloudzy_studio', 'legacy_looks', '{}');
+            $existing = json_decode($raw, true, Settings::MAX_IMPORT_DEPTH, JSON_THROW_ON_ERROR);
+            if (! is_array($existing) || ! is_array($existing['legacy'] ?? [])) {
+                throw new RuntimeException('Invalid Cloudzy Studio legacy Looks document.');
+            }
+            $existing['schema'] = 2;
+            // A retry after a partial run must not park the same Looks twice.
+            $parked = is_array($existing['legacy'] ?? null) ? $existing['legacy'] : [];
+            foreach ($legacy as $look) {
+                $duplicate = false;
+                foreach ($parked as $item) {
+                    if (is_array($item) && $item == $look) {
+                        $duplicate = true;
+                        break;
+                    }
+                }
+                if (! $duplicate) {
+                    $parked[] = $look;
+                }
+            }
+            $existing['legacy'] = array_values($parked);
+            AddonSetting::setSetting(
+                'cloudzy_studio',
+                'legacy_looks',
+                json_encode($existing, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR, Settings::MAX_IMPORT_DEPTH)
             );
+            Settings::clearCache();
         }
 
+        // Only after the merge is durably stored: the payloads now live in
+        // addon_settings and a later Styles read converts them.
         Schema::dropIfExists('cloudzy_page_revisions');
         Schema::dropIfExists('cloudzy_page_settings');
         Schema::dropIfExists('cloudzy_looks');

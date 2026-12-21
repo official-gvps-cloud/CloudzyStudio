@@ -4,6 +4,34 @@ const state = require('../assets/js/page-builder-state.js');
 
 const serialize = (value) => JSON.stringify(value);
 
+test('widget props normalization fills missing editable fields from own data only', () => {
+    const defaults = {
+        caption: '',
+        src: '',
+        items: [{ src: '', alt: '' }],
+        variant: 'default'
+    };
+    const inherited = Object.create({ caption: 'inherited' });
+    inherited.src = 'own.png';
+    const normalized = state.normalizeWidgetProps(inherited, defaults);
+    assert.equal(normalized.caption, '');
+    assert.equal(Object.hasOwn(normalized, 'caption'), true);
+    assert.equal(normalized.src, 'own.png');
+    assert.equal(Object.hasOwn(normalized, 'src'), true);
+    assert.equal(normalized.variant, 'default');
+
+    const hostile = JSON.parse('{"items":[{"alt":"only","__proto__":{"polluted":true}}],"__proto__":{"caption":"inherited"}}');
+    const items = state.normalizeWidgetProps(hostile, defaults);
+    assert.equal(items.caption, '');
+    assert.equal(Object.hasOwn(items, '__proto__'), false);
+    assert.equal(items.items[0].src, '');
+    assert.equal(items.items[0].alt, 'only');
+    assert.equal(Object.hasOwn(items.items[0], '__proto__'), false);
+    assert.equal(Object.prototype.polluted, undefined);
+    assert.equal(state.editText(items, 'caption', 'Edited'), true);
+    assert.equal(state.editText(items, 'items.0.alt', 'Edited alt'), true);
+});
+
 test('save response preserves edits made after the request snapshot and keeps them dirty', () => {
     const sent = { sections: [{ title: 'before save' }] };
     const editedWhileSaving = { sections: [{ title: 'after save started' }] };

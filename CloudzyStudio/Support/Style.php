@@ -531,21 +531,29 @@ final class Style
      */
     public static function tokenIsValid(string $key, mixed $value): bool
     {
-        if (! is_string($value)) {
+        if (! is_string($value) || $value === '' || strlen($value) > 200) {
             return false;
         }
-        $value = trim($value);
-        if ($value === '' || mb_strlen($value) > 200) {
+        // Absolute end anchor also rejects a trailing newline.
+        if (! preg_match('/^[\p{L}\p{N} #%.,()\'"+*\/_-]+\z/u', $value)
+            || preg_match('#/\*|\*/|url\s*\(|expression\s*\(#i', $value)
+            || substr_count($value, "'") % 2 !== 0
+            || substr_count($value, '"') % 2 !== 0) {
             return false;
         }
-        if (preg_match('/[;{}<>\\\\]|\/\*|\*\/|url\(|expression\(/i', $value) === 1) {
-            return false;
+        $depth = 0;
+        foreach (str_split($value) as $char) {
+            if ($char === '(') {
+                $depth++;
+            } elseif ($char === ')' && --$depth < 0) {
+                return false;
+            }
         }
-        if (self::hasOpenQuoteOrBracket($value)) {
+        if ($depth !== 0) {
             return false;
         }
         if (in_array($key, self::COLOR_KEYS, true)) {
-            return self::isColourValue($value);
+            return (bool) preg_match('/^(#[0-9a-fA-F]{3,4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8}|[a-zA-Z]{3,20}|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|var)\([A-Za-z0-9\s.,%\/#()+-]*\))\z/', $value);
         }
 
         return true;
@@ -573,39 +581,4 @@ final class Style
         return '0 '.$offsetY.'px '.$blur.'px '.Palette::alpha($hue, round($alpha, 3));
     }
 
-    private static function hasOpenQuoteOrBracket(string $value): bool
-    {
-        $quotes = 0;
-        $parens = 0;
-        $length = mb_strlen($value);
-        for ($i = 0; $i < $length; $i++) {
-            $char = mb_substr($value, $i, 1);
-            if ($char === '"') {
-                $quotes++;
-            } elseif ($char === '(') {
-                $parens++;
-            } elseif ($char === ')') {
-                $parens--;
-                if ($parens < 0) {
-                    return true;
-                }
-            }
-        }
-
-        return $quotes % 2 !== 0 || $parens !== 0;
-    }
-
-    private static function isColourValue(string $value): bool
-    {
-        if (Palette::normalize($value) !== null) {
-            return true;
-        }
-        // A bare word: a CSS named colour ("white", "teal"). Anything longer
-        // or multi-word is not a colour and is refused for colour tokens.
-        if (preg_match('/^[a-z]+$/i', $value) === 1) {
-            return true;
-        }
-
-        return preg_match('/^(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color|color-mix|var)\(/i', $value) === 1;
-    }
 }

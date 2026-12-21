@@ -55,11 +55,8 @@ add_hook('AdminAreaFooterOutput', 10, function (array $params): ?string {
     // The sidebar entry carries an icon element; the navbar entry is text only.
     var icon = link.querySelector('i');
     var label = link.textContent.replace(/\\s+/g, ' ').trim();
-    if (icon) {
-      icon.insertAdjacentText('afterend', ' Cloudzy Studio');
-    } else {
-      link.textContent = 'Cloudzy Studio';
-    }
+    link.textContent = icon ? ' Cloudzy Studio' : 'Cloudzy Studio';
+    if (icon) { link.prepend(icon); }
     link.setAttribute('title', 'Cloudzy Studio (was: ' + label + ')');
   }
 

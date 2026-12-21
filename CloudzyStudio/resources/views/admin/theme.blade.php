@@ -9,7 +9,7 @@
     <div class="cza-card__head">
         <div>
             <h2 class="cza-card__title">Installed themes</h2>
-            <p class="cza-card__hint">Activate a theme, upload a theme ZIP or remove one. Activating a theme other than Cloudzy returns Setup → Appearance to PNLCS.</p>
+            <p class="cza-card__hint">Only full administrators can upload or delete themes. Activating a theme other than Cloudzy returns Setup → Appearance to PNLCS.</p>
         </div>
         <span class="cza-pill cza-pill--ok">{{ count($themes) }} installed</span>
     </div>
@@ -49,10 +49,11 @@
                         </form>
                         @endif
                         <a href="{{ route('cloudzy.admin.theme.download', ['slug' => $slug]) }}" class="cza-btn cza-btn--ghost cza-btn--sm">Download</a>
-                        @if(! $theme->isActive && ! $theme->isBuiltin)
-                        <form method="POST" action="{{ route('cloudzy.admin.theme.delete') }}" data-cz-confirm="Delete the {{ $theme->name }} theme folder? This cannot be undone.">
+                        @if($fullAdmin && ! $theme->isActive && ! $theme->isBuiltin)
+                        <form method="POST" action="{{ route('cloudzy.admin.theme.delete') }}">
                             @csrf
                             <input type="hidden" name="slug" value="{{ $slug }}">
+                            <label><input type="checkbox" name="confirm_delete" value="1" required> Permanently delete {{ $theme->name }}</label>
                             <button type="submit" class="cza-btn cza-btn--danger cza-btn--sm">Delete</button>
                         </form>
                         @endif
@@ -65,6 +66,7 @@
     </div>
 </div>
 
+@if($fullAdmin)
 <div class="cza-card" style="margin-top:16px; max-width:640px;">
     <div class="cza-card__head">
         <div>
@@ -86,4 +88,5 @@
         </form>
     </div>
 </div>
+@endif
 @endsection

@@ -31,12 +31,6 @@
         </div>
     </div>
 
-    @if(session('success'))
-        <div class="cza-flash">{{ session('success') }}</div>
-    @endif
-    @if(session('error'))
-        <div class="cza-flash cza-flash--error">{{ session('error') }}</div>
-    @endif
     @if(isset($errors) && $errors->any())
         <div class="cza-flash cza-flash--error">
             <strong>Could not save.</strong>
@@ -69,8 +63,10 @@
             whitelabel: '{{ route('cloudzy.admin.brand') }}'
         };
         var hash = (window.location.hash || '').replace(/^#/, '');
-        if (hash && map[hash] && map[hash] !== window.location.pathname) {
-            window.location.replace(map[hash]);
+        if (!Object.prototype.hasOwnProperty.call(map, hash)) return;
+        var target = new URL(map[hash], window.location.href);
+        if (target.pathname.replace(/\/+$/, '') !== window.location.pathname.replace(/\/+$/, '')) {
+            window.location.replace(target.href);
         }
     })();
     </script>

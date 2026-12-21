@@ -6,6 +6,7 @@ use App\Models\Currency;
 use App\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
+use Illuminate\Validation\ValidationException;
 use Modules\Addons\CloudzyStudio\Support\Branding;
 use Modules\Addons\CloudzyStudio\Support\Catalog;
 use Modules\Addons\CloudzyStudio\Support\Draft;
@@ -30,7 +31,7 @@ class WebsiteController
         $page = $publishedPage;
         $loadedLibraryDraft = false;
         $draftToken = $request->query('draft');
-        if (is_string($draftToken) && preg_match('/^[a-f0-9]{24}$/', $draftToken) === 1) {
+        if (is_string($draftToken)) {
             $draftPage = Draft::get($draftToken);
             if ($draftPage !== null) {
                 $page = $draftPage;
@@ -53,6 +54,7 @@ class WebsiteController
             'page' => $page,
             'publishedPage' => $publishedPage,
             'loadedLibraryDraft' => $loadedLibraryDraft,
+            'draftToken' => $loadedLibraryDraft ? $draftToken : null,
             'seeded' => $seeded,
             'repairedPlaceholders' => $repairedPlaceholders,
             'widgets' => Page::widgets(),
@@ -203,22 +205,23 @@ class WebsiteController
     }
 
     /**
-     * Upload an image for an image widget (same rules as Brand logo).
+     * Upload a bounded raster image for an image widget.
      */
     public function upload(Request $request)
     {
         $request->validate([
-            'image' => ['required', 'file', 'max:2048', 'mimes:png,jpg,jpeg,webp'],
+            'image' => ['bail', 'required', 'file', 'max:2048', 'image', 'mimes:png,jpg,jpeg,webp',
+                'dimensions:max_width=4096,max_height=4096'],
         ]);
 
         $file = $request->file('image');
+        try {
+            $extension = Media::prepareUpload($file);
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['image' => $exception->getMessage()]);
+        }
         $directory = public_path(Branding::UPLOAD_DIR);
         File::ensureDirectoryExists($directory, 0755, true);
-
-        $extension = strtolower($file->getClientOriginalExtension() ?: 'png');
-        if (! in_array($extension, ['png', 'jpg', 'jpeg', 'webp'], true)) {
-            $extension = 'png';
-        }
 
         $name = 'page-'.now()->format('YmdHis').'-'.bin2hex(random_bytes(4)).'.'.$extension;
         $file->move($directory, $name);
@@ -262,7 +265,7 @@ class WebsiteController
         if (Media::isReferenced($item['src'])) {
             return response()->json([
                 'success' => false,
-                'message' => 'This image is still referenced by Cloudzy Studio content or branding. Remove those references first. External references cannot be checked.',
+                'message' => 'This image is used by Studio content, branding or a draft in your session. Remove those references first. Other sessions and external references cannot be checked.',
             ], 409);
         }
 

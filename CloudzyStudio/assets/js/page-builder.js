@@ -49,27 +49,48 @@
     var LAYOUT_COLUMNS = { full: 1, half: 2, thirds: 3, quarters: 4 };
     var LAYOUT_SPANS = { full: [12], half: [6, 6], thirds: [4, 4, 4], quarters: [3, 3, 3, 3] };
     var MAX_PAGE_SECTIONS = 40;
-    var sectionPresets = {};
-    try {
-        var presetNode = document.getElementById('cza-section-presets');
-        sectionPresets = presetNode ? JSON.parse(presetNode.textContent) : {};
-    } catch (e) { sectionPresets = {}; }
-
-    var pageTemplates = {};
-    try {
-        var templateNode = document.getElementById('cza-page-templates');
-        pageTemplates = templateNode ? JSON.parse(templateNode.textContent) : {};
-    } catch (e) { pageTemplates = {}; }
-
-    // Widget registry from the server: label, icon, fields, items, variants.
-    var widgetRegistry = {};
-    try {
-        var registryNode = document.getElementById('cza-widget-registry');
-        widgetRegistry = registryNode ? JSON.parse(registryNode.textContent) : {};
-    } catch (e) { widgetRegistry = {}; }
+    var state = window.CZPageBuilderState;
+    function record(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
+    function readJson(id) {
+        var node = document.getElementById(id);
+        try { return node ? JSON.parse(node.textContent) : null; } catch (e) { return null; }
+    }
+    function readMap(id, valid) {
+        var data = readJson(id);
+        var result = Object.create(null);
+        if (record(data)) {
+            Object.keys(data).forEach(function (key) {
+                if (record(data[key]) && valid(data[key])) { result[key] = data[key]; }
+            });
+        }
+        return result;
+    }
+    function validSection(section) {
+        return record(section) && typeof section.id === 'string' && Object.hasOwn(LAYOUT_COLUMNS, section.layout)
+            && typeof section.background === 'string' && Array.isArray(section.columns)
+            && section.columns.length === LAYOUT_COLUMNS[section.layout] && section.columns.every(function (col) {
+                return record(col) && Array.isArray(col.widgets) && col.widgets.every(function (widget) {
+                    return record(widget) && typeof widget.id === 'string' && typeof widget.type === 'string'
+                        && (record(widget.props) || (Array.isArray(widget.props) && !widget.props.length))
+                        && (widget.props.items === undefined || (Array.isArray(widget.props.items) && widget.props.items.every(record)));
+                });
+            });
+    }
+    function validDocument(page) {
+        return record(page) && page.schema === 1 && Array.isArray(page.sections)
+            && page.sections.length <= MAX_PAGE_SECTIONS && page.sections.every(validSection);
+    }
+    var sectionPresets = readMap('cza-section-presets', function (preset) { return validSection(preset.section); });
+    var pageTemplates = readMap('cza-page-templates', function (template) { return validDocument(template.document); });
+    var widgetRegistry = readMap('cza-widget-registry', function (def) {
+        return typeof def.label === 'string' && Array.isArray(def.fields) && def.fields.every(function (f) {
+            return record(f) && typeof f.key === 'string' && (!f.options || (Array.isArray(f.options) && f.options.every(Array.isArray)));
+        }) && (!def.items || Array.isArray(def.items.keys))
+            && (!def.variants || (Array.isArray(def.variants) && def.variants.every(function (v) { return typeof v === 'string'; })));
+    });
 
     // Labels come from the registry, so this must run after it is loaded.
-    var WIDGET_LABELS = {};
+    var WIDGET_LABELS = Object.create(null);
     Object.keys(widgetRegistry).forEach(function (type) { WIDGET_LABELS[type] = widgetRegistry[type].label; });
 
     var motionOptions = [['none', 'None'], ['fade', 'Fade'], ['rise', 'Rise'], ['zoom', 'Zoom'], ['slide-left', 'Slide left'], ['slide-right', 'Slide right'], ['stagger', 'Stagger']];
@@ -77,25 +98,22 @@
 
     function uid(prefix) { return (prefix || 'id') + '-' + Math.random().toString(36).slice(2, 9); }
 
-    function parseDocument(id) {
-        var node = document.getElementById(id || 'cza-page-document');
-        try {
-            var parsed = JSON.parse(node ? node.textContent : '{"schema":1,"sections":[]}');
-            if (!parsed || !Array.isArray(parsed.sections)) { return { schema: 1, sections: [] }; }
-            return parsed;
-        } catch (e) {
-            return { schema: 1, sections: [] };
-        }
-    }
-
-    var doc = parseDocument();
-    var initialJson = snapshot();
+    function validToken(value) { return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value); }
+    var doc = readJson('cza-page-document');
     var loadedLibraryDraft = root.getAttribute('data-loaded-library-draft') === '1';
-    var publishedJson = loadedLibraryDraft ? serializeDocument(parseDocument('cza-published-page-document')) : initialJson;
+    var published = loadedLibraryDraft ? readJson('cza-published-page-document') : doc;
+    // Never autosave a fallback blank page over a draft we couldn't read.
+    if (!state || !validDocument(doc) || !validDocument(published)) {
+        showError('Could not load the homepage editor. Reload the page before editing.');
+        return;
+    }
+    var initialJson = snapshot();
+    var publishedJson = serializeDocument(published);
     var savedJson = loadedLibraryDraft ? publishedJson : initialJson;
     var selected = null; // { kind: 'section'|'column'|'widget', sectionId, columnId?, widgetId? }
     var inspectorTab = 'content';
-    var draftToken = null;
+    var resumeToken = root.getAttribute('data-draft-token');
+    var draftToken = validToken(resumeToken) ? resumeToken : null;
     var canvasReady = false;
     var reloadTimer = null;
     var draftTimer = null;
@@ -167,7 +185,7 @@
     }
 
     function ensureColumns(section) {
-        var layout = LAYOUT_COLUMNS[section.layout] ? section.layout : 'full';
+        var layout = Object.hasOwn(LAYOUT_COLUMNS, section.layout) ? section.layout : 'full';
         section.layout = layout;
         var count = LAYOUT_COLUMNS[layout];
         var spans = LAYOUT_SPANS[layout] || [12];
@@ -175,10 +193,15 @@
         while (section.columns.length < count) {
             section.columns.push({ width: spans[section.columns.length] || 12, style: {}, widgets: [] });
         }
-        if (section.columns.length > count) { section.columns = section.columns.slice(0, count); }
+        if (section.columns.length > count) {
+            section.columns.splice(count).forEach(function (removed) {
+                section.columns[count - 1].widgets.push.apply(section.columns[count - 1].widgets, removed.widgets);
+            });
+        }
+        var balanced = state.validSpans(section.columns.map(function (col) { return col.width; }), count);
         section.columns.forEach(function (col, i) {
             if (!Array.isArray(col.widgets)) { col.widgets = []; }
-            if (typeof col.width !== 'number') { col.width = spans[i] || 12; }
+            if (!balanced) { col.width = spans[i]; }
             if (!col.style || typeof col.style !== 'object' || Array.isArray(col.style)) { col.style = {}; }
         });
     }
@@ -197,6 +220,26 @@
             props.items = [blank];
         }
         return props;
+    }
+
+    function normalizeWidget(widget) {
+        if (!record(widget) || typeof widget.type !== 'string') { return; }
+        var defaults = defaultProps(widget.type);
+        if (!Object.keys(defaults).length) { return; }
+        widget.props = state.normalizeWidgetProps(widget.props, defaults);
+    }
+
+    function normalizeSectionWidgets(section) {
+        if (!record(section) || !Array.isArray(section.columns)) { return; }
+        section.columns.forEach(function (column) {
+            if (!record(column) || !Array.isArray(column.widgets)) { return; }
+            column.widgets.forEach(normalizeWidget);
+        });
+    }
+
+    function normalizeDocumentWidgets(document_) {
+        if (!record(document_) || !Array.isArray(document_.sections)) { return; }
+        document_.sections.forEach(normalizeSectionWidgets);
     }
 
     function newSection() {
@@ -340,8 +383,9 @@
             var head = document.createElement('div');
             head.className = 'cza-outline-section__head';
             head.innerHTML = '<strong>Section ' + (sIndex + 1) + '</strong>'
-                + '<span class="cza-section-row__slug">' + section.layout + ' · ' + section.background + '</span>'
+                + '<span class="cza-section-row__slug"></span>'
                 + '<span class="cza-section-row__spacer"></span>';
+            head.querySelector('.cza-section-row__slug').textContent = section.layout + ' · ' + section.background;
             var remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'cza-btn cza-btn--danger cza-btn--sm';
@@ -1166,6 +1210,14 @@
             inspectorFields.appendChild(field('Layout', selectInput(section.layout, [
                 ['full', 'Full width'], ['half', 'Two columns'], ['thirds', 'Three columns'], ['quarters', 'Four columns'],
             ], function (v) {
+                var mergedCount = section.columns.slice(LAYOUT_COLUMNS[v] - 1).reduce(function (n, col) {
+                    return n + col.widgets.length;
+                }, 0);
+                if (mergedCount > 20) {
+                    toast('Move widgets first. A column can contain up to 20 widgets.', 'error');
+                    renderInspector();
+                    return;
+                }
                 mutate(function () {
                     section.layout = v;
                     ensureColumns(section);
@@ -1216,13 +1268,16 @@
                 return;
             }
             var spanInput = document.createElement('input');
-            spanInput.type = 'range'; spanInput.min = '1'; spanInput.max = '12'; spanInput.value = String(loc.column.width || 12);
+            spanInput.type = 'range'; spanInput.min = '1'; spanInput.max = String(13 - loc.section.columns.length);
+            spanInput.disabled = loc.section.columns.length === 1;
+            spanInput.value = String(loc.column.width || 12);
             var spanVal = document.createElement('span');
             spanVal.textContent = ' ' + (loc.column.width || 12) + ' / 12';
             spanInput.addEventListener('input', function () {
                 var before = snapshot();
-                loc.column.width = parseInt(spanInput.value, 10);
+                state.rebalance(loc.section.columns, loc.c, Number(spanInput.value));
                 spanVal.textContent = ' ' + loc.column.width + ' / 12';
+                renderOutline();
                 markDirty();
                 coalescedHistory('column-width:' + loc.section.id + ':' + loc.c, before);
                 scheduleReload();
@@ -1289,19 +1344,11 @@
         var loc = findWidgetLocation(widgetId);
         if (!loc) { return; }
         var before = snapshot();
-        var target = loc.widget.props;
-        var parts = String(path).split('.');
-        for (var i = 0; i < parts.length - 1; i++) {
-            var key = parts[i];
-            if (target == null) { return; }
-            target = target[key];
-        }
-        if (target != null) {
-            target[parts[parts.length - 1]] = value;
-        }
+        if (!state.editText(loc.widget.props, path, value)) { return; }
         markDirty();
         coalescedHistory('inline:' + widgetId + ':' + path, before);
         renderOutline();
+        scheduleDraftSync();
     }
 
     function duplicateWidget(widgetId) {
@@ -1356,8 +1403,23 @@
         });
     }
 
+    function canAddSection() {
+        if (doc.sections.length < MAX_PAGE_SECTIONS) { return true; }
+        toast('A homepage can contain up to ' + MAX_PAGE_SECTIONS + ' sections.', 'error');
+        return false;
+    }
+
+    function addSection() {
+        if (!canAddSection()) { return; }
+        mutate(function () {
+            var section = newSection();
+            doc.sections.push(section);
+            selected = { kind: 'section', sectionId: section.id };
+        });
+    }
+
     function addPaletteWidgetNewSection(widgetType) {
-        if (!WIDGET_LABELS[widgetType]) { return; }
+        if (!WIDGET_LABELS[widgetType] || !canAddSection()) { return; }
         var widget = newWidget(widgetType);
         mutate(function () {
             var section = newSection();
@@ -1369,13 +1431,14 @@
 
     function insertSectionPreset(key) {
         var preset = sectionPresets[key];
-        if (!preset || !preset.section) { return; }
+        if (!preset || !preset.section || !canAddSection()) { return; }
         mutate(function () {
             var section = JSON.parse(JSON.stringify(preset.section));
             section.id = uid('sec');
             (section.columns || []).forEach(function (col) {
                 (col.widgets || []).forEach(function (widget) { widget.id = uid('w'); });
             });
+            normalizeSectionWidgets(section);
             var index = doc.sections.length;
             if (selected && selected.sectionId) {
                 var found = findSection(selected.sectionId);
@@ -1402,7 +1465,7 @@
 
     function duplicateSection(sectionId) {
         var found = findSection(sectionId);
-        if (!found) { return; }
+        if (!found || !canAddSection()) { return; }
         mutate(function () {
             var copy = JSON.parse(JSON.stringify(found.section));
             copy.id = uid('sec');
@@ -1425,11 +1488,10 @@
 
     function resizeColumn(sectionId, spans) {
         var found = findSection(sectionId);
-        if (!found || !Array.isArray(spans)) { return; }
+        if (!found || !state.validSpans(spans, found.section.columns.length)) { return; }
         mutate(function () {
-            ensureColumns(found.section);
             spans.forEach(function (span, i) {
-                if (found.section.columns[i]) { found.section.columns[i].width = Math.max(1, Math.min(12, parseInt(span, 10) || 12)); }
+                found.section.columns[i].width = span;
             });
         });
     }
@@ -1496,7 +1558,7 @@
                 }
                 break;
             case 'widget-drop-new-section':
-                if (data.from && data.from.widgetId) {
+                if (data.from && data.from.widgetId && canAddSection()) {
                     var loc = findWidgetLocation(data.from.widgetId);
                     if (loc) {
                         mutate(function () {
@@ -1533,10 +1595,7 @@
                 if (saneId(data.sectionId) && Array.isArray(data.spans)) { resizeColumn(data.sectionId, data.spans); }
                 break;
             case 'add-section':
-                mutate(function () {
-                    doc.sections.push(newSection());
-                    selected = { kind: 'section', sectionId: doc.sections[doc.sections.length - 1].id };
-                });
+                addSection();
                 break;
         }
     });
@@ -1551,19 +1610,29 @@
             credentials: 'same-origin',
         }).then(function (response) {
             return response.text().then(function (text) {
-                var data = {};
-                try { data = JSON.parse(text); } catch (e) { data = {}; }
+                var data;
+                try { data = JSON.parse(text); } catch (e) { data = null; }
+                if (!record(data) || (response.ok && (data.success === false
+                    || (Object.hasOwn(data, 'document') && !validDocument(data.document))))) {
+                    return { ok: false, status: response.status, data: { message: 'Invalid server response.' } };
+                }
                 if (!data.message && !response.ok) { data.message = 'Server answered HTTP ' + response.status + '.'; }
                 return { ok: response.ok, status: response.status, data: data };
             });
         });
     }
 
+    function validPreviewUrl(url) {
+        if (typeof url !== 'string' || !url.trim()) { return false; }
+        try { return new URL(url, window.location.href).origin === window.location.origin; }
+        catch (e) { return false; }
+    }
+
     function syncDraft() {
         var payload = { document: doc };
         if (draftToken) { payload.token = draftToken; }
         return postJson(draftUrl, payload).then(function (res) {
-            if (res.ok && res.data.token) {
+            if (res.ok && validToken(res.data.token) && validPreviewUrl(res.data.url)) {
                 draftToken = res.data.token;
                 return res.data.url;
             }
@@ -1615,12 +1684,7 @@
     root.querySelectorAll('[data-cz-add-section]').forEach(function (btn) {
         // The toolbar "Add section" button (not the in-canvas strip).
         if (btn.hasAttribute('data-cz-add-section-btn')) { return; }
-        btn.addEventListener('click', function () {
-            mutate(function () {
-                doc.sections.push(newSection());
-                selected = { kind: 'section', sectionId: doc.sections[doc.sections.length - 1].id };
-            });
-        });
+        btn.addEventListener('click', addSection);
     });
 
     function addWidgetNearSelection(type) {
@@ -1784,6 +1848,7 @@
             toast(error.message || 'Could not append the template.', 'error');
             return;
         }
+        normalizeDocumentWidgets(nextDocument);
         flushCoalescedHistory();
         mutate(function () {
             doc = nextDocument;
@@ -1804,6 +1869,7 @@
             toast(error.message || 'Could not load the template.', 'error');
             return;
         }
+        normalizeDocumentWidgets(nextDocument);
         flushCoalescedHistory();
         mutate(function () {
             doc = nextDocument;
@@ -1855,7 +1921,7 @@
         var template = root.getAttribute('data-preview-revision-url') || '';
         if (!template) { toast('Revision preview is unavailable.', 'error'); return; }
         postJson(template.replace('__ID__', item.id), {}).then(function (res) {
-            if (!res.ok || !res.data.url) {
+            if (!res.ok || !validPreviewUrl(res.data.url)) {
                 toast((res.data && res.data.message) || 'Could not preview that revision.', 'error');
                 return;
             }
@@ -1898,7 +1964,7 @@
         fetch(revisionsUrl, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
             .then(function (r) { return r.json(); })
             .then(function (data) {
-                var items = (data && data.items) || [];
+                var items = data && Array.isArray(data.items) ? data.items.filter(record) : [];
                 list.innerHTML = '';
                 if (!items.length) {
                     list.innerHTML = '<p class="cza-hint">No saved revisions yet. Each Save keeps the previous page here.</p>';
@@ -1995,7 +2061,7 @@
             // A stale response (a newer save was fired meanwhile): its
             // "success" flash would lie and its document would revert edits.
             if (seq !== saveSeq) { return; }
-            if (!res.ok) {
+            if (!res.ok || !res.data.document) {
                 var msg = 'Could not save homepage.';
                 if (res.data && res.data.message) { msg = res.data.message; }
                 if (res.data && res.data.errors) {
@@ -2036,8 +2102,8 @@
             var confirmMsg = resetBtn.getAttribute('data-cz-confirm');
             if (confirmMsg && !window.confirm(confirmMsg)) { return; }
             postJson(resetUrl, {}).then(function (res) {
-                if (!res.ok) { showError('Could not reset homepage.'); return; }
-                doc = (res.data && res.data.document) || { schema: 1, sections: [] };
+                if (!res.ok || !res.data.document) { showError('Could not reset homepage.'); return; }
+                doc = res.data.document;
                 savedJson = snapshot();
                 selected = null;
                 history = [snapshot()]; historyIndex = 0;

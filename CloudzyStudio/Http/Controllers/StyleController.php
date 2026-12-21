@@ -17,6 +17,11 @@ use Modules\Addons\CloudzyStudio\Support\Takeover;
  */
 class StyleController
 {
+    /** Maximum decoded JSON bytes accepted from the ?draft= preview payload. */
+    private const MAX_DRAFT_BYTES = 8192;
+
+    /** Maximum base64 characters accepted before decoding. */
+    private const MAX_DRAFT_ENCODED = 12288;
     public function index()
     {
         $style = Settings::style();
@@ -151,14 +156,7 @@ class StyleController
         }
         // A draft style may arrive as the style query parameter (JSON) from
         // the builder; otherwise the saved style is shown.
-        $tokens = null;
-        $draft = $request->query('draft');
-        if (is_string($draft) && $draft !== '') {
-            $decoded = json_decode(base64_decode($draft, true), true);
-            if (is_array($decoded['light'] ?? null) && is_array($decoded['dark'] ?? null)) {
-                $tokens = self::sanitizeDraftSchemes($decoded);
-            }
-        }
+        $tokens = self::decodeDraft($request->query('draft'));
         $style = Settings::style();
 
         // The preview's shell branch (sidebar vs topbar) is chosen server-side,
@@ -181,6 +179,39 @@ class StyleController
             // the dark-mode toggle disappears from the previewed shell.
             'darkModeEnabled' => (string) Setting::get('dark_mode_enabled', '0') === '1',
         ])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Decode the ?draft= preview payload with explicit bounds: base64 only,
+     * an 8 KB decoded cap, bounded JSON depth and a light/dark object schema
+     * whose entries are string tokens. Invalid input returns null so the
+     * caller falls back to the saved style.
+     *
+     * @return array{light: array<string, string>, dark: array<string, string>}|null
+     */
+    public static function decodeDraft(mixed $draft): ?array
+    {
+        if (! is_string($draft) || $draft === '' || strlen($draft) > self::MAX_DRAFT_ENCODED) {
+            return null;
+        }
+        $json = base64_decode($draft, true);
+        if (! is_string($json) || $json === '' || strlen($json) > self::MAX_DRAFT_BYTES) {
+            return null;
+        }
+        $decoded = json_decode($json, true, 8);
+        if (! is_array($decoded) || ! is_array($decoded['light'] ?? null) || ! is_array($decoded['dark'] ?? null)) {
+            return null;
+        }
+        foreach (['light', 'dark'] as $scheme) {
+            foreach ($decoded[$scheme] as $key => $value) {
+                if (! is_string($key) || ! is_string($value)) {
+                    return null;
+                }
+            }
+        }
+        $clean = self::sanitizeDraftSchemes($decoded);
+
+        return $clean['light'] === [] && $clean['dark'] === [] ? null : $clean;
     }
 
     /**
