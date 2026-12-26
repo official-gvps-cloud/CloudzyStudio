@@ -23,7 +23,7 @@ use Modules\Addons\CloudzyStudio\Support\Style;
 class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
 {
     /** Cache-busting version for the asset route. Keep in step with getVersion(). */
-    public const VERSION = '1.0.2';
+    public const VERSION = '1.0.3';
 
     public function getName(): string
     {
@@ -42,7 +42,7 @@ class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
 
     public function getVersion(): string
     {
-        return '1.0.2';
+        return '1.0.3';
     }
 
     public function getAuthor(): string
@@ -56,6 +56,16 @@ class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
     public function changelog(): array
     {
         return [
+            [
+                'version' => '1.0.3',
+                'date' => '2026-12-26',
+                'changes' => [
+                    'PNLCS 1.40.0 compatibility: admin screens follow the opt-in dark staff theme (html[data-app="admin"][data-theme="dark"]) so Studio headings, tabs and helper text stay legible on the dark content area; the light 1.38/1.40 admin is unchanged.',
+                    'Security: Studio CSS/JS assets are served from a stateless route, so no web session/XSRF cookies ride on the publicly cacheable response, and style export filenames are sanitised before the Content-Disposition header.',
+                    'Security: brand and core site logo uploads are re-encoded through Media::prepareUpload() (content-detected, size-capped, GD or Imagick re-encode, failing closed when no safe processor exists), and the Website screen\'s Remix Icon stylesheet is pinned with an SRI integrity hash and crossorigin.',
+                    'README and Library diagnostics name PNLCS 1.38.x–1.40.x support (1.40.0 reviewed; 1.37.x also supported). Pairs with the matching Cloudzy theme update: the page-builder contact-form widget posts the 1.40 form-spam-guard fields and the hosting-plans widget shows the option-priced starting price.',
+                ],
+            ],
             [
                 'version' => '1.0.2',
                 'date' => '2026-12-21',

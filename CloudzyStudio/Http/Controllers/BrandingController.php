@@ -5,7 +5,9 @@ namespace Modules\Addons\CloudzyStudio\Http\Controllers;
 use App\Models\Setting;
 use App\Services\ThemeService;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
+use Illuminate\Validation\ValidationException;
 use Modules\Addons\CloudzyStudio\Support\Branding;
 use Modules\Addons\CloudzyStudio\Support\Catalog;
 use Modules\Addons\CloudzyStudio\Support\Media;
@@ -188,9 +190,14 @@ class BrandingController
             Setting::set('custom_logo_path', '', 'appearance');
         }
         if ($request->hasFile('logo')) {
-            File::ensureDirectoryExists($directory, 0755, true);
             $file = $request->file('logo');
-            $filename = 'logo_'.time().'.'.$file->guessExtension();
+            try {
+                $extension = Media::prepareUpload($file);
+            } catch (\RuntimeException $exception) {
+                throw ValidationException::withMessages(['logo' => $exception->getMessage()]);
+            }
+            File::ensureDirectoryExists($directory, 0755, true);
+            $filename = 'logo_'.time().'.'.$extension;
             $file->move($directory, $filename);
             Setting::set('custom_logo_path', '/branding/'.$filename, 'appearance');
         }
@@ -202,8 +209,20 @@ class BrandingController
         if ($request->hasFile('favicon')) {
             File::ensureDirectoryExists($directory, 0755, true);
             $file = $request->file('favicon');
-            $filename = 'favicon_'.time().'.'.$file->guessExtension();
-            $file->move($directory, $filename);
+            $info = @getimagesize($file->getPathname());
+            $isPng = is_array($info) && (int) ($info[2] ?? 0) === IMAGETYPE_PNG;
+            if ($isPng) {
+                try {
+                    $extension = Media::prepareUpload($file);
+                } catch (\RuntimeException $exception) {
+                    throw ValidationException::withMessages(['favicon' => $exception->getMessage()]);
+                }
+                $filename = 'favicon_'.time().'.'.$extension;
+                $file->move($directory, $filename);
+            } else {
+                $filename = 'favicon_'.time().'.'.$file->guessExtension();
+                $file->move($directory, $filename);
+            }
             Setting::set('custom_favicon_path', '/branding/'.$filename, 'appearance');
         }
 
@@ -212,15 +231,15 @@ class BrandingController
         return back()->with('success', 'Site logo and favicon saved.');
     }
 
-    private function store(\Illuminate\Http\UploadedFile $file, string $old): string
+    private function store(UploadedFile $file, string $old): string
     {
+        try {
+            $extension = Media::prepareUpload($file);
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['logo' => $exception->getMessage()]);
+        }
         $directory = public_path(Branding::UPLOAD_DIR);
         File::ensureDirectoryExists($directory, 0755, true);
-
-        $extension = strtolower($file->getClientOriginalExtension() ?: 'png');
-        if (! in_array($extension, ['png', 'jpg', 'jpeg', 'webp'], true)) {
-            $extension = 'png';
-        }
 
         $name = 'brand-'.now()->format('YmdHis').'-'.bin2hex(random_bytes(4)).'.'.$extension;
         $file->move($directory, $name);

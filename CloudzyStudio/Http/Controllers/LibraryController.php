@@ -210,7 +210,7 @@ class LibraryController
             'name' => $data['name'], 'exported_at' => date('c'), 'page' => Page::sanitize($document),
         ];
 
-        return $this->downloadJson($payload, 'cloudzy-page-'.str_replace(' ', '-', strtolower($data['name'])).'.json');
+        return $this->downloadJson($payload, self::downloadFilename('cloudzy-page-', $data['name']));
     }
 
     public function exportSection(Request $request)
@@ -225,7 +225,7 @@ class LibraryController
             'name' => $data['name'], 'exported_at' => date('c'), 'section' => $section,
         ];
 
-        return $this->downloadJson($payload, 'cloudzy-section-'.str_replace(' ', '-', strtolower($data['name'])).'.json');
+        return $this->downloadJson($payload, self::downloadFilename('cloudzy-section-', $data['name']));
     }
 
     public function importPage(Request $request)
@@ -476,6 +476,24 @@ class LibraryController
         }
     }
 
+    /**
+     * Build a safe download filename from a saved style/page/section name.
+     * The name is short free text, so keep only a conservative filename
+     * alphabet: quotes, semicolons, path separators and CR/LF never reach
+     * the Content-Disposition header.
+     */
+    public static function downloadFilename(string $prefix, string $name): string
+    {
+        $slug = str_replace(' ', '-', strtolower($name));
+        $slug = preg_replace('/[^a-z0-9._-]/', '-', $slug) ?? '';
+        $slug = trim($slug, '.-');
+        if ($slug === '') {
+            $slug = 'export';
+        }
+
+        return $prefix.$slug.'.json';
+    }
+
     private function downloadJson(array $payload, string $filename)
     {
         $filename = preg_replace('/[^a-zA-Z0-9._-]/', '-', basename($filename)) ?: 'cloudzy-export.json';
@@ -499,9 +517,7 @@ class LibraryController
             return back()->with('error', 'That style no longer exists.');
         }
 
-        return response()->json($payload, 200, [
-            'Content-Disposition' => 'attachment; filename=cloudzy-style-'.str_replace(' ', '-', strtolower($data['name'])).'.json',
-        ]);
+        return $this->downloadJson($payload, self::downloadFilename('cloudzy-style-', $data['name']));
     }
 
     public function importStyle(Request $request)

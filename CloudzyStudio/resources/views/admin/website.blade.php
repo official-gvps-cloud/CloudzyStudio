@@ -20,7 +20,7 @@
         $widgetGroups[$category] = $widgetGroups[$category] ?? [];
     }
 @endphp
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.1.0/fonts/remixicon.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.1.0/fonts/remixicon.css" integrity="sha384-3IfPN7bUY9t2yZyfTCGYPxkgBPMK8qRk4VZqiW2ViOlKVGxkPJf22+zllRYbDrVj" crossorigin="anonymous">
 
 <div class="cza-page-builder"
      id="cza-page-builder"

@@ -1304,7 +1304,7 @@ final class Settings
             ['label' => 'Cloudzy theme active', 'ok' => $slug === 'cloudzy', 'detail' => $slug !== '' ? $slug : 'unknown'],
             ['label' => 'Active style', 'ok' => true, 'detail' => ($presets[$style['preset']]['name'] ?? $style['preset']).($modified > 0 ? ' · '.$modified.' token overrides' : '')],
             ['label' => 'Settings readable', 'ok' => is_array(AddonSetting::getForAddon(self::ADDON)), 'detail' => 'addon_settings'],
-            ['label' => 'Target PNLCS release', 'ok' => true, 'detail' => '1.37.x (theme declares >=1.37 <2)'],
+            ['label' => 'Target PNLCS release', 'ok' => true, 'detail' => '1.38.x–1.40.x (1.40.0 reviewed; theme declares >=1.37 <2)'],
         ];
     }
 

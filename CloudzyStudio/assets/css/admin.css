@@ -25,6 +25,64 @@
     line-height: 1.55;
 }
 
+/* PNLCS 1.40 adds an opt-in dark staff theme: the admin layout sets
+   data-app="admin" data-theme="dark" on <html> and paints .contentarea
+   #111b31, while deliberately leaving the --theme-* brand tokens at their
+   light values. Re-point the Studio variables at the dark palette when that
+   attribute is present so the header, tabs and helper text stay legible; the
+   light admin (1.38 and 1.40) keeps the --theme-* values above. */
+html[data-app="admin"][data-theme="dark"] .cza {
+    --cza-primary: #337ab7;
+    --cza-primary-soft: #24344d;
+    --cza-primary-deep: #8ab4e8;
+    --cza-surface: #182338;
+    --cza-card: #1e293b;
+    --cza-line: #2e3d57;
+    --cza-ink: #d5deeb;
+    --cza-muted: #8fa1b8;
+    --cza-heading: #eef3fb;
+    --cza-danger: #e05252;
+    --cza-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 8px 24px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+}
+/* --cza-primary-deep is the link/accent ink in dark mode, so the filled
+   button keeps a darker hover surface of its own. */
+html[data-app="admin"][data-theme="dark"] .cza .cza-btn:hover {
+    background: #2a64a0;
+    border-color: #2a64a0;
+    color: #fff;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-btn--danger {
+    background: #1e293b;
+    border-color: #5a2525;
+    color: #f3a6a0;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-btn--danger:hover {
+    background: #b91c1c;
+    border-color: #b91c1c;
+    color: #fff;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-pill--ok,
+html[data-app="admin"][data-theme="dark"] .cza .cza-flash,
+html[data-app="admin"][data-theme="dark"] .cza .cza-status.is-ok {
+    color: #86dba0;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-pill--warn,
+html[data-app="admin"][data-theme="dark"] .cza .cza-status.is-warn {
+    color: #ecc56b;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-flash--error {
+    color: #f3a6a0;
+}
+/* Places that print --cza-primary as text or an icon (not as a filled
+   button) use the lighter accent in dark mode. */
+html[data-app="admin"][data-theme="dark"] .cza .cza-tour__step,
+html[data-app="admin"][data-theme="dark"] .cza .cza-var.is-modified .cza-var__label::after,
+html[data-app="admin"][data-theme="dark"] .cza .cza-palette__item i,
+html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
+    color: #8ab4e8;
+}
+
 .cza *, .cza *::before, .cza *::after { box-sizing: border-box; }
 
 /* Header */

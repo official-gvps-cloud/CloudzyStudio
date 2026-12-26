@@ -10,10 +10,12 @@ use Modules\Addons\CloudzyStudio\Http\Controllers\WebsiteController;
 
 /*
  * Public assets: ordinary CSS/JS for the Studio screens. They carry no
- * data, so they do not need a signed-in admin to be fetched.
+ * data, so they do not need a signed-in admin to be fetched. Deliberately
+ * outside the "web" group: a stateless route answers no session or XSRF
+ * cookie, so the controller's public Cache-Control cannot be stored by a
+ * shared cache together with a visitor's session cookie.
  */
-Route::middleware('web')
-    ->get('cloudzy-studio/assets/{asset}', AssetController::class)
+Route::get('cloudzy-studio/assets/{asset}', AssetController::class)
     ->where('asset', AssetController::ROUTE_PATTERN)
     ->name('cloudzy.asset');
 
