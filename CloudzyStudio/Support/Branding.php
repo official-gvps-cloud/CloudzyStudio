@@ -36,8 +36,10 @@ final class Branding
         $mark = $text($raw['mark'] ?? '', 2);
         $tagline = $text($raw['tagline'] ?? '', 120);
         $logo = trim((string) ($raw['logo'] ?? ''));
-        if (preg_match('#^https?://#i', $logo) !== 1) {
+        if (preg_match('#^https://#i', $logo) !== 1) {
             // Store upload paths normalised (no leading slash), or nothing.
+            // Remote logos must be https: assetUrl() only passes https through,
+            // so an http:// value would otherwise be stored but never render.
             $logo = self::safeStoredPath($logo);
         }
 
@@ -68,8 +70,9 @@ final class Branding
     }
 
     /**
-     * Public URL for a stored logo value: https passes through, a safe
-     * stored path becomes an asset URL, anything else is empty.
+     * Public URL for a stored logo value: only https passes through (http
+     * would be mixed content on HTTPS pages and a remote-tracking surface),
+     * a safe stored path becomes an asset URL, anything else is empty.
      */
     public static function assetUrl(string $value): string
     {
@@ -77,7 +80,7 @@ final class Branding
         if ($value === '') {
             return '';
         }
-        if (preg_match('#^https?://#i', $value) === 1) {
+        if (preg_match('#^https://#i', $value) === 1) {
             return $value;
         }
         $path = self::safeStoredPath($value);

@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\DB;
  * Schema 2 (the current rebuild):
  *   style    {schema, preset, inputs, overrides{light,dark}}
  *   styles   {name: {inputs, overrides{light,dark}, saved_at}}
- *   layout   {navigation, side, mode, rail, density, condensed, sticky, footer, boxed}
+ *   layout   {navigation, side, mode, rail, density, condensed, sticky, footer, boxed,
+ *             guest_navigation, guest_mode, guest_footer}
  *   branding {name, mark, tagline, logo}
  *   seo      {pageKey: {title, description, image}}
  *   page     {schema, sections[]} — freeform homepage document (absent/empty = PNLCS loop)
@@ -59,6 +60,9 @@ final class Settings
     public const MAX_PAGE_REVISIONS = 20;
 
     public const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
+
+    /** Upper bound for the Style Builder's own appearance export/import. */
+    public const APPEARANCE_EXPORT_LIMIT = 256 * 1024;
 
     private const MAX_LIBRARY_STORAGE_BYTES = 32 * 1024 * 1024;
 
@@ -150,6 +154,11 @@ final class Settings
         'sticky' => true,            // sidebar stays in view while scrolling
         'footer' => 'standard',      // standard | minimal
         'boxed' => false,            // cap the content column width
+        // Per-audience overrides for logged-out visitors. null = inherit the
+        // main value above; the Style Builder's Layout section edits these.
+        'guest_navigation' => null,  // null | sidebar | topbar
+        'guest_mode' => null,        // null | full | rail | collapsed | dual (sidebar layout)
+        'guest_footer' => null,      // null | standard | minimal
     ];
 
     public const BRANDING_DEFAULTS = [
@@ -438,11 +447,171 @@ final class Settings
     }
 
     /**
+     * The Style Builder's own configuration export: the live style row
+     * (preset, inputs, per-scheme overrides), the stored layout row and the
+     * background decoration — everything the Style screen's Save button
+     * writes, and nothing more. Distinct kind from the named library style
+     * ('cloudzy-style') so the two import paths cannot be confused.
+     *
+     * @return array<string, mixed>
+     */
+    public static function exportAppearance(): array
+    {
+        $style = self::style();
+
+        return [
+            'addon' => self::ADDON,
+            'kind' => 'cloudzy-appearance',
+            'schema' => self::SCHEMA,
+            'exported_at' => date('c'),
+            'style' => [
+                'preset' => $style['preset'],
+                'inputs' => $style['inputs'],
+                'overrides' => $style['overrides'],
+            ],
+            'layout' => self::readJson(self::KEY_LAYOUT),
+            'decoration' => self::decoration(),
+        ];
+    }
+
+    /**
+     * Shape check for the appearance export. Mirrors what the save path
+     * accepts and additionally rejects unknown keys, so a typo'd or
+     * foreign file can never silently skip the whitelists.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function isValidAppearanceExport(array $data): bool
+    {
+        if (! self::payloadWithinLimits($data, self::APPEARANCE_EXPORT_LIMIT)
+            || ($data['addon'] ?? null) !== self::ADDON
+            || ($data['kind'] ?? null) !== 'cloudzy-appearance'
+            || ($data['schema'] ?? null) !== self::SCHEMA
+            || ! is_array($data['style'] ?? null)
+            || (array_key_exists('layout', $data) && ! is_array($data['layout']))
+            || (array_key_exists('decoration', $data) && ! is_string($data['decoration']))) {
+            return false;
+        }
+        foreach (array_keys($data) as $key) {
+            if (! in_array($key, ['addon', 'kind', 'schema', 'exported_at', 'style', 'layout', 'decoration'], true)) {
+                return false;
+            }
+        }
+
+        // Style: preset string, inputs and overrides limited to the keys the
+        // generator and the save path know.
+        $style = $data['style'];
+        foreach (array_keys($style) as $key) {
+            if (! in_array($key, ['preset', 'inputs', 'overrides'], true)) {
+                return false;
+            }
+        }
+        if (array_key_exists('preset', $style) && ! is_string($style['preset'])) {
+            return false;
+        }
+        if (array_key_exists('inputs', $style)) {
+            if (! is_array($style['inputs'])) {
+                return false;
+            }
+            foreach (array_keys($style['inputs']) as $key) {
+                if (! in_array($key, Style::INPUT_KEYS, true)) {
+                    return false;
+                }
+            }
+        }
+        if (array_key_exists('overrides', $style)) {
+            if (! is_array($style['overrides'])) {
+                return false;
+            }
+            foreach (['light', 'dark'] as $scheme) {
+                if (! array_key_exists($scheme, $style['overrides'])) {
+                    continue;
+                }
+                if (! is_array($style['overrides'][$scheme])) {
+                    return false;
+                }
+                foreach (array_keys($style['overrides'][$scheme]) as $key) {
+                    if (! in_array($key, Style::allTokenKeys(), true)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // Layout: only keys the layout whitelist resolves (main + guest).
+        if (isset($data['layout']) && is_array($data['layout'])) {
+            foreach (array_keys($data['layout']) as $key) {
+                if (! array_key_exists($key, self::LAYOUT_DEFAULTS)) {
+                    return false;
+                }
+            }
+        }
+
+        // Decoration: one of the stored values, legacy alias included.
+        if (isset($data['decoration']) && is_string($data['decoration'])
+            && ! in_array($data['decoration'], Decoration::VALUES, true)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Apply a validated appearance export through the exact save path the
+     * Style Builder's own submit uses, so every value lands sanitized
+     * regardless of what the shape check saw.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public static function importAppearance(array $payload): bool
+    {
+        if (! self::isValidAppearanceExport($payload)) {
+            return false;
+        }
+        $style = $payload['style'];
+        if ($style !== []) {
+            $overrides = is_array($style['overrides'] ?? null) ? $style['overrides'] : [];
+            self::saveStyle(
+                (string) ($style['preset'] ?? 'clearwater'),
+                is_array($style['inputs'] ?? null) ? $style['inputs'] : [],
+                is_array($overrides['light'] ?? null) ? $overrides['light'] : [],
+                is_array($overrides['dark'] ?? null) ? $overrides['dark'] : []
+            );
+        }
+        if (is_array($payload['layout'] ?? null)) {
+            self::saveLayout($payload['layout']);
+        }
+        if (isset($payload['decoration']) && is_string($payload['decoration'])) {
+            self::saveDecoration($payload['decoration']);
+        }
+
+        return true;
+    }
+
+    /**
      * The global layout. One whitelist, used for both reading and writing.
      *
-     * @return array{navigation: string, side: string, mode: string, rail: bool, density: string, condensed: bool, sticky: bool, footer: string, boxed: bool}
+     * Returns the main (signed-in) layout: guest overrides stay in their own
+     * guest_* keys and `audience` reports 'client'. For a request-dependent
+     * resolved layout (logged-out visitors) use layoutFor() — the theme's
+     * view model decides which one a page needs.
+     *
+     * @return array{navigation: string, side: string, mode: string, rail: bool, density: string, condensed: bool, sticky: bool, footer: string, boxed: bool, guest_navigation: string|null, guest_mode: string|null, guest_footer: string|null, audience: string}
      */
     public static function layout(): array
+    {
+        return self::layoutFor(false);
+    }
+
+    /**
+     * The global layout resolved for one audience. With $guest the
+     * non-empty guest overrides replace navigation/mode/footer so the theme
+     * shell can render the logged-out variant, and `audience` reports which
+     * variant this array describes.
+     *
+     * @return array{navigation: string, side: string, mode: string, rail: bool, density: string, condensed: bool, sticky: bool, footer: string, boxed: bool, guest_navigation: string|null, guest_mode: string|null, guest_footer: string|null, audience: string}
+     */
+    public static function layoutFor(bool $guest): array
     {
         $raw = self::readJson(self::KEY_LAYOUT);
         if (($raw['schema'] ?? null) !== self::SCHEMA) {
@@ -450,7 +619,7 @@ final class Settings
             $raw = self::readJson(self::KEY_LAYOUT);
         }
 
-        return self::resolveLayout($raw);
+        return self::resolveLayout($raw, $guest);
     }
 
     /**
@@ -458,7 +627,11 @@ final class Settings
      */
     public static function saveLayout(array $layout): void
     {
-        self::writeJson(self::KEY_LAYOUT, ['schema' => self::SCHEMA] + self::resolveLayout($layout));
+        $resolved = self::resolveLayout($layout);
+        // audience is request state, never a stored value: the guest_*
+        // inputs are what persists.
+        unset($resolved['audience']);
+        self::writeJson(self::KEY_LAYOUT, ['schema' => self::SCHEMA] + $resolved);
     }
 
     /**
@@ -1409,10 +1582,16 @@ final class Settings
      * the toggle was removed, the key survives for back-compat with old
      * stored rows and full exports.
      *
+     * The three guest_* overrides are validated like the main enums and
+     * default to null (inherit the main value). With $guest the non-empty
+     * ones replace the main navigation/mode/footer, rail is re-derived, and
+     * `audience` names the variant ('guest'|'client'). Legacy rows without
+     * the guest keys resolve unchanged — they simply inherit everything.
+     *
      * @param  array<string, mixed>  $raw
-     * @return array{navigation: string, side: string, mode: string, rail: bool, density: string, condensed: bool, sticky: bool, footer: string, boxed: bool}
+     * @return array{navigation: string, side: string, mode: string, rail: bool, density: string, condensed: bool, sticky: bool, footer: string, boxed: bool, guest_navigation: string|null, guest_mode: string|null, guest_footer: string|null, audience: string}
      */
-    public static function resolveLayout(array $raw): array
+    public static function resolveLayout(array $raw, bool $guest = false): array
     {
         $layout = self::LAYOUT_DEFAULTS;
         $layout['navigation'] = in_array($raw['navigation'] ?? '', ['sidebar', 'topbar'], true) ? $raw['navigation'] : 'sidebar';
@@ -1444,6 +1623,29 @@ final class Settings
         $layout['sticky'] = true;
         $layout['footer'] = in_array($raw['footer'] ?? '', ['standard', 'minimal'], true) ? $raw['footer'] : 'standard';
         $layout['boxed'] = array_key_exists('boxed', $raw) ? (bool) $raw['boxed'] : false;
+
+        // Per-audience overrides, validated against the same enums as the
+        // main keys; anything else falls back to null (inherit the main).
+        $layout['guest_navigation'] = in_array($raw['guest_navigation'] ?? '', ['sidebar', 'topbar'], true)
+            ? $raw['guest_navigation'] : null;
+        $layout['guest_mode'] = in_array($raw['guest_mode'] ?? '', ['full', 'rail', 'collapsed', 'dual'], true)
+            ? $raw['guest_mode'] : null;
+        $layout['guest_footer'] = in_array($raw['guest_footer'] ?? '', ['standard', 'minimal'], true)
+            ? $raw['guest_footer'] : null;
+
+        if ($guest) {
+            if ($layout['guest_navigation'] !== null) {
+                $layout['navigation'] = $layout['guest_navigation'];
+            }
+            if ($layout['guest_mode'] !== null) {
+                $layout['mode'] = $layout['guest_mode'];
+                $layout['rail'] = $layout['mode'] !== 'full';
+            }
+            if ($layout['guest_footer'] !== null) {
+                $layout['footer'] = $layout['guest_footer'];
+            }
+        }
+        $layout['audience'] = $guest ? 'guest' : 'client';
 
         return $layout;
     }

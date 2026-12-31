@@ -43,6 +43,7 @@ class BrandingController
             ],
             'logoPath' => (string) Setting::get('custom_logo_path', ''),
             'faviconPath' => (string) Setting::get('custom_favicon_path', ''),
+            'studioLogoAvailable' => $this->studioLogoSourcePath() !== '',
         ]);
     }
 
@@ -181,13 +182,16 @@ class BrandingController
             'favicon' => ['nullable', 'file', 'mimes:png,ico', 'max:512'],
             'remove_logo' => ['nullable', 'boolean'],
             'remove_favicon' => ['nullable', 'boolean'],
+            'use_studio_logo' => ['nullable', 'boolean'],
         ]);
 
         $directory = public_path('branding');
+        $currentSiteLogo = trim((string) Setting::get('custom_logo_path', ''));
 
         if ($request->boolean('remove_logo')) {
             $this->deleteCoreFile((string) Setting::get('custom_logo_path', ''));
             Setting::set('custom_logo_path', '', 'appearance');
+            $currentSiteLogo = '';
         }
         if ($request->hasFile('logo')) {
             $file = $request->file('logo');
@@ -200,6 +204,13 @@ class BrandingController
             $filename = 'logo_'.time().'.'.$extension;
             $file->move($directory, $filename);
             Setting::set('custom_logo_path', '/branding/'.$filename, 'appearance');
+        } elseif ($request->boolean('use_studio_logo')
+            && $currentSiteLogo === ''
+            && ! $request->boolean('remove_logo')) {
+            // Explicit opt-in only while no site logo exists: copy the
+            // Studio brand logo into public/branding as its own re-encoded
+            // file, so deleting either logo never removes the other.
+            Setting::set('custom_logo_path', $this->copyStudioLogoAsSiteLogo(), 'appearance');
         }
 
         if ($request->boolean('remove_favicon')) {
@@ -229,6 +240,69 @@ class BrandingController
         ThemeService::clearCache();
 
         return back()->with('success', 'Site logo and favicon saved.');
+    }
+
+    /**
+     * The local Studio brand logo file, or '' when it is absent, remote or
+     * outside the addon's upload folder. Used to offer the explicit copy
+     * action on the Brand screen; a remote URL is never fetched.
+     */
+    private function studioLogoSourcePath(): string
+    {
+        $logo = (string) (Settings::branding()['logo'] ?? '');
+        $stored = Branding::safeStoredPath($logo);
+        if ($stored === '') {
+            return '';
+        }
+        $base = realpath(public_path(Branding::UPLOAD_DIR));
+        $real = realpath(public_path($stored));
+        if ($base === false || $real === false
+            || ! str_starts_with($real, $base.DIRECTORY_SEPARATOR)
+            || ! is_file($real)) {
+            return '';
+        }
+
+        return $real;
+    }
+
+    /**
+     * Re-encode the existing Studio logo into a fresh public/branding file.
+     * The copy is staged outside the public tree and only moved in after the
+     * re-encode succeeded, so raw bytes never sit at the final public URL.
+     */
+    private function copyStudioLogoAsSiteLogo(): string
+    {
+        $source = $this->studioLogoSourcePath();
+        if ($source === '') {
+            throw ValidationException::withMessages([
+                'use_studio_logo' => 'Upload a local Studio brand logo image first, then copy it to the site logo.',
+            ]);
+        }
+        try {
+            $extension = Media::rasterExtension($source);
+        } catch (\RuntimeException $exception) {
+            throw ValidationException::withMessages(['use_studio_logo' => $exception->getMessage()]);
+        }
+        $directory = public_path('branding');
+        File::ensureDirectoryExists($directory, 0755, true);
+        $staging = storage_path('app/cloudzy-logo-copy');
+        File::ensureDirectoryExists($staging, 0755, true);
+        $staged = $staging.DIRECTORY_SEPARATOR.'logo_'.bin2hex(random_bytes(6)).'.'.$extension;
+        if (! @copy($source, $staged)) {
+            throw ValidationException::withMessages(['use_studio_logo' => 'The Studio logo could not be copied.']);
+        }
+        try {
+            Media::preparePath($staged);
+            $filename = 'logo_'.time().'-'.bin2hex(random_bytes(3)).'.'.$extension;
+            if (! @rename($staged, $directory.DIRECTORY_SEPARATOR.$filename)) {
+                throw new \RuntimeException('The prepared logo could not be moved into public/branding.');
+            }
+        } catch (\RuntimeException $exception) {
+            @unlink($staged);
+            throw ValidationException::withMessages(['use_studio_logo' => $exception->getMessage()]);
+        }
+
+        return '/branding/'.$filename;
     }
 
     private function store(UploadedFile $file, string $old): string

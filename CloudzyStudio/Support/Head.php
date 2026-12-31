@@ -294,22 +294,20 @@ JS;
      * cleared — producing a wide ghost column and a large empty gap on
      * CloudzyStudio admin pages when pnlcs_sidebar_collapsed=1 is stored.
      *
-     * This layer makes both states coherent on wide screens: expanded is the
-     * normal float+margin grid; collapsed fully removes the box/overflow and
-     * keeps content full width. At <=1274px core already stacks the layout, so
-     * the collapsed rules are scoped to min-width:1275px to avoid fighting the
-     * responsive drawer. The floating toggle button is always reachable.
+     * A collapsed sidebar is removed from the box tree globally with
+     * display:none, so it takes zero height/width at every viewport width
+     * (not only >=1275px). The expanded float+margin layout stays in the
+     * wide-screen media query; the collapsed content-margin reset keeps
+     * the content full width, and the floating toggle stays reachable.
      */
     private static function adminSidebarLayoutCss(): string
     {
         return <<<'CSS'
+/* Collapsed sidebar: no box, no child overflow, at any width. */
+#sidebar.sidebar.collapsed{ display:none !important; }
 @media (min-width:1275px){
   #sidebar.sidebar{ float:left; width:195px; min-height:600px; overflow:visible; }
   #contentarea.contentarea{ margin-left:195px; }
-  #sidebar.sidebar.collapsed{
-    width:0 !important; min-width:0; padding:0 !important; border:0 !important;
-    margin:0; overflow:hidden !important; float:left;
-  }
   #sidebar.sidebar.collapsed + #contentarea.contentarea,
   #sidebar.sidebar.collapsed ~ #contentarea.contentarea{ margin-left:0 !important; }
 }

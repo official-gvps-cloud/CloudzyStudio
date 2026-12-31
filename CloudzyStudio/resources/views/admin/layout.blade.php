@@ -4,8 +4,22 @@
 
 @php
     // Cache-busting version for the asset route (max-age=3600 answers).
-    $assetVersion = \Modules\Addons\CloudzyStudio\CloudzyStudioModule::VERSION;
-    $version = $assetVersion;
+    $assetVersion = \Modules\Addons\CloudzyStudio\CloudzyStudioModule::ASSET_VERSION;
+    $version = \Modules\Addons\CloudzyStudio\CloudzyStudioModule::VERSION;
+    $activeTab ??= 'style';
+    $studioTabs = [
+        'style' => ['cloudzy.admin.overview', 'Style'],
+        'website' => ['cloudzy.admin.website', 'Website'],
+        'pages' => ['cloudzy.admin.pages', 'Pages'],
+    ];
+    if (auth('admin')->user()?->hasPermission('manage_email_templates')) {
+        $studioTabs['emails'] = ['cloudzy.admin.emails', 'Email templates'];
+    }
+    $studioTabs += [
+        'brand' => ['cloudzy.admin.brand', 'Brand'],
+        'theme' => ['cloudzy.admin.theme', 'Theme'],
+        'library' => ['cloudzy.admin.library', 'Library'],
+    ];
 @endphp
 
 @section('content')
@@ -14,21 +28,31 @@
      after a deploy — the asset route answers with max-age=3600. --}}
 <link rel="stylesheet" href="{{ route('cloudzy.asset', ['asset' => 'admin.css']) }}?v={{ $assetVersion }}">
 <div class="cza">
+    {{-- One compact sticky bar: brand mark, screen name · version inline,
+         segmented tab nav, theme pill right-aligned. Narrow containers move
+         the tabs onto their own scrollable row (admin.css). --}}
     <div class="cza-header">
         <div class="cza-brand">
-            <span class="cza-brand__mark">C</span>
-            <div>
-                <h1 class="cza-brand__title">Cloudzy Studio</h1>
-                <div class="cza-brand__sub">Style, homepage and brand for the Cloudzy theme · v{{ $version }}</div>
-            </div>
+            <span class="cza-brand__mark" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M7 16a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 8a4 4 0 0 1 0 8z"/>
+                    <path d="M6 19.5h12M10 12l2-2 2 2"/>
+                </svg>
+            </span>
+            <h1 class="cza-brand__title">Cloudzy Studio <span class="cza-brand__sub">{{ $studioTabs[$activeTab][1] ?? 'Cloudzy' }}</span> <span class="cza-version" title="Cloudzy Studio version">v{{ $version }}</span></h1>
         </div>
-        <div>
-            @if(($themeActive ?? true) === false)
+        <div class="cza-header__status">
+            @if(!($themeActive ?? \Modules\Addons\CloudzyStudio\Support\Takeover::active()))
                 <span class="cza-pill cza-pill--warn">Cloudzy theme not active</span>
             @else
                 <span class="cza-pill cza-pill--ok">Cloudzy theme active</span>
             @endif
         </div>
+        <nav class="cza-tabs" aria-label="Cloudzy Studio">
+            @foreach($studioTabs as $key => [$target, $label])
+                <a href="{{ route($target) }}" @if($activeTab === $key) class="is-active" aria-current="page" @endif>{{ $label }}</a>
+            @endforeach
+        </nav>
     </div>
 
     @if(isset($errors) && $errors->any())
@@ -41,14 +65,6 @@
             </ul>
         </div>
     @endif
-
-    <nav class="cza-tabs" aria-label="Cloudzy Studio">
-        <a href="{{ route('cloudzy.admin.overview') }}" @if(($activeTab ?? '') === 'style') class="is-active" @endif>Style</a>
-        <a href="{{ route('cloudzy.admin.website') }}" @if(($activeTab ?? '') === 'website') class="is-active" @endif>Website</a>
-        <a href="{{ route('cloudzy.admin.brand') }}" @if(($activeTab ?? '') === 'brand') class="is-active" @endif>Brand</a>
-        <a href="{{ route('cloudzy.admin.theme') }}" @if(($activeTab ?? '') === 'theme') class="is-active" @endif>Theme</a>
-        <a href="{{ route('cloudzy.admin.library') }}" @if(($activeTab ?? '') === 'library') class="is-active" @endif>Library</a>
-    </nav>
 
     {{-- A link to the old Appearance URL keeps its #colors / #builder / #themes
          hash through the server redirect (fragments are never sent to the

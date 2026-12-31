@@ -1,5 +1,6 @@
 <?php
 
+use Modules\Addons\CloudzyStudio\Support\Checklist;
 use Modules\Addons\CloudzyStudio\Support\Head;
 use Modules\Addons\CloudzyStudio\Support\Takeover;
 
@@ -29,10 +30,18 @@ add_hook('AdminAreaHeadOutput', 10, function (array $params): ?string {
  *
  * The authoritative block is the StudioOwnsAppearance middleware, which
  * redirects the 17 core Appearance routes from the addon's service provider
- * (no core file edited). This footer script only fixes the two hard-coded
- * Appearance links in the admin chrome, which PNLCS offers no hook for: it
- * points them at Cloudzy Studio and relabels them. If the script never runs,
- * the middleware still owns the routes.
+ * (no core file edited). This footer script only fixes the hard-coded
+ * Appearance links that PNLCS offers no hook for, which the middleware
+ * cannot tell apart server-side:
+ *
+ *  - the two admin chrome links (navbar + sidebar) are pointed at Cloudzy
+ *    Studio and relabelled;
+ *  - the dashboard setup checklist's "Upload your logo" step is pointed at
+ *    the Brand screen, where the logo now lives — otherwise the guided step
+ *    lands on the Style Builder and the checklist can never be finished.
+ *    The tick itself is never touched: core computes it from the real
+ *    custom_logo_path setting, which Studio's Brand screen writes.
+ * If the script never runs, the middleware still owns the routes.
  */
 add_hook('AdminAreaFooterOutput', 10, function (array $params): ?string {
     if (! Takeover::active()) {
@@ -41,11 +50,46 @@ add_hook('AdminAreaFooterOutput', 10, function (array $params): ?string {
 
     $studioUrl = e(route('cloudzy.admin.overview'));
 
+    // The checklist step's Studio screen comes from the one Checklist map;
+    // if the map ever drops the step, the plain link still has somewhere
+    // sensible to go (the Style Builder, as the middleware sends it today).
+    $checklistStep = Checklist::targetForStep(Checklist::APPEARANCE_STEP) ?? 'cloudzy.admin.overview';
+    $checklistUrl  = e(route($checklistStep).Checklist::fragmentForStep(Checklist::APPEARANCE_STEP));
+
     return <<<HTML
 <script>
 (function () {
   'use strict';
   var studioUrl = '{$studioUrl}';
+  var checklistUrl = '{$checklistUrl}';
+
+  /* Dashboard setup checklist: its "Upload your logo" step links at the
+     Appearance editor (core DashboardController::setupChecklist). Under the
+     takeover that plain link lands on the Style Builder, but the logo it
+     asks for lives on Studio's Brand screen, so the guided step could never
+     be finished and the counter read "4 of 5 done". The card is found by
+     its setup-guide link - markup that does not depend on the admin's
+     language - and the step link is retargeted (with the #site-logo anchor)
+     without touching its label or its state title. Only the href changes;
+     the tick stays core's own check on the real custom_logo_path setting. */
+  var guideLink = document.querySelector('a[href*="docs.pnlcs.com/getting-started/setup-checklist"]');
+  if (guideLink) {
+    var checklistCard = guideLink.closest('.card');
+    if (checklistCard) {
+      var steps = checklistCard.querySelectorAll('a[href*="/admin/settings/appearance"]');
+      for (var s = 0; s < steps.length; s++) {
+        var stepLink = steps[s];
+        if (stepLink.getAttribute('data-cz-appearance-link') === '1') { continue; }
+        // Marked so the generic loop below leaves the label alone.
+        stepLink.setAttribute('data-cz-appearance-link', '1');
+        stepLink.setAttribute('data-cz-checklist-link', '1');
+        stepLink.setAttribute('href', checklistUrl);
+        var state = stepLink.getAttribute('title');
+        stepLink.setAttribute('title', (state ? state + ' — ' : '') + 'opens Cloudzy Studio, Brand screen (the logo lives there)');
+      }
+    }
+  }
+
   var links = document.querySelectorAll('a[href*="/admin/settings/appearance"]');
   for (var i = 0; i < links.length; i++) {
     var link = links[i];

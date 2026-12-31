@@ -19,6 +19,8 @@
     foreach (['Content', 'Marketing', 'Commerce'] as $category) {
         $widgetGroups[$category] = $widgetGroups[$category] ?? [];
     }
+    $sectionGroups = $sectionPresetGroups ?? ['' => $sectionPresets ?? []];
+    $templateGroups = $pageTemplateGroups ?? ['' => $pageTemplates ?? []];
 @endphp
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/remixicon@4.1.0/fonts/remixicon.css" integrity="sha384-3IfPN7bUY9t2yZyfTCGYPxkgBPMK8qRk4VZqiW2ViOlKVGxkPJf22+zllRYbDrVj" crossorigin="anonymous">
 
@@ -153,32 +155,60 @@
             </div>
 
             <div class="cza-builder-panel" data-cz-panel-view="sections">
-                <p class="cza-hint">Insert a ready-made section after the selected one.</p>
-                <div class="cza-section-presets">
-                    @foreach(($sectionPresets ?? []) as $key => $preset)
-                        <button type="button" class="cza-section-preset" data-cz-section-preset="{{ $key }}">
-                            <i class="{{ $preset['icon'] ?? 'ri-add-line' }}" aria-hidden="true"></i>
-                            <span class="cza-section-preset__name">{{ $preset['label'] ?? $key }}</span>
-                            <span class="cza-section-preset__desc">{{ $preset['description'] ?? '' }}</span>
-                        </button>
-                    @endforeach
-                </div>
+                <p class="cza-hint">Insert a ready-made section after the selected one. Hosting and agency sections use the illustrated widgets; every preview shows the layout you are about to add.</p>
+                @foreach($sectionGroups as $groupLabel => $groupPresets)
+                    <div class="cza-preset-group">
+                        @if($groupLabel !== '')
+                            <h3 class="cza-palette-group__title">{{ $groupLabel }}</h3>
+                        @endif
+                        <div class="cza-section-presets">
+                            @foreach($groupPresets as $key => $preset)
+                                <button type="button" class="cza-section-preset" data-cz-section-preset="{{ $key }}" title="{{ ($preset['label'] ?? $key) }} — {{ $preset['description'] ?? '' }}">
+                                    @if(!empty($preset['preview']))
+                                        <span class="cza-section-preset__preview" aria-hidden="true">{!! $preset['preview'] !!}</span>
+                                    @endif
+                                    <span class="cza-section-preset__meta">
+                                        <i class="{{ $preset['icon'] ?? 'ri-add-line' }}" aria-hidden="true"></i>
+                                        <span class="cza-section-preset__text">
+                                            <span class="cza-section-preset__name">{{ $preset['label'] ?? $key }}</span>
+                                            <span class="cza-section-preset__desc">{{ $preset['description'] ?? '' }}</span>
+                                        </span>
+                                    </span>
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+                @endforeach
             </div>
 
             <div class="cza-builder-panel" data-cz-panel-view="templates">
-                <p class="cza-hint">Replace the current homepage or append a starter template's sections. Both actions are undoable.</p>
-                <div class="cza-section-presets">
-                    @foreach(($pageTemplates ?? []) as $key => $template)
-                        <div class="cza-template-item">
-                            <button type="button" class="cza-section-preset cza-section-preset--template" data-cz-page-template="{{ $key }}">
-                                <i class="ri-layout-masonry-line" aria-hidden="true"></i>
-                                <span class="cza-section-preset__name">{{ $template['label'] ?? $key }}</span>
-                                <span class="cza-section-preset__desc">{{ $template['description'] ?? '' }}</span>
-                            </button>
-                            <button type="button" class="cza-btn cza-btn--ghost cza-btn--sm cza-template-append" data-cz-page-template-append="{{ $key }}">Append sections</button>
+                <p class="cza-hint">Replace the current homepage or append a starter template's sections. Both actions are undoable; the illustrated templates are fully editable on the canvas.</p>
+                @foreach($templateGroups as $groupLabel => $groupTemplates)
+                    <div class="cza-preset-group">
+                        @if($groupLabel !== '')
+                            <h3 class="cza-palette-group__title">{{ $groupLabel }}</h3>
+                        @endif
+                        <div class="cza-section-presets">
+                            @foreach($groupTemplates as $key => $template)
+                                <div class="cza-template-item">
+                                    <button type="button" class="cza-section-preset cza-section-preset--template" data-cz-page-template="{{ $key }}" title="{{ ($template['label'] ?? $key) }} — {{ $template['description'] ?? '' }}">
+                                        @if(!empty($template['preview']))
+                                            <span class="cza-section-preset__preview" aria-hidden="true">{!! $template['preview'] !!}</span>
+                                        @endif
+                                        <span class="cza-section-preset__meta">
+                                            <i class="{{ $template['icon'] ?? 'ri-layout-masonry-line' }}" aria-hidden="true"></i>
+                                            <span class="cza-section-preset__text">
+                                                <span class="cza-section-preset__name">{{ $template['label'] ?? $key }}</span>
+                                                <span class="cza-section-preset__desc">{{ $template['description'] ?? '' }}</span>
+                                            </span>
+                                        </span>
+                                    </button>
+                                    <button type="button" class="cza-btn cza-btn--ghost cza-btn--sm cza-template-append" data-cz-page-template-append="{{ $key }}">Append sections</button>
+                                </div>
+                            @endforeach
                         </div>
-                    @endforeach
-                </div>
+                    </div>
+                @endforeach
             </div>
 
             <div class="cza-builder-panel" data-cz-panel-view="layers">
@@ -227,8 +257,8 @@
 @endsection
 
 @push('scripts')
-    <script src="{{ route('cloudzy.asset', ['asset' => 'page-template-operations.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::VERSION }}" defer></script>
-    <script src="{{ route('cloudzy.asset', ['asset' => 'page-builder-state.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::VERSION }}" defer></script>
-    <script src="{{ route('cloudzy.asset', ['asset' => 'page-builder-tour.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::VERSION }}" defer></script>
-    <script src="{{ route('cloudzy.asset', ['asset' => 'page-builder.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::VERSION }}" defer></script>
+    <script src="{{ route('cloudzy.asset', ['asset' => 'page-template-operations.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::ASSET_VERSION }}" defer></script>
+    <script src="{{ route('cloudzy.asset', ['asset' => 'page-builder-state.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::ASSET_VERSION }}" defer></script>
+    <script src="{{ route('cloudzy.asset', ['asset' => 'page-builder-tour.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::ASSET_VERSION }}" defer></script>
+    <script src="{{ route('cloudzy.asset', ['asset' => 'page-builder.js']) }}?v={{ \Modules\Addons\CloudzyStudio\CloudzyStudioModule::ASSET_VERSION }}" defer></script>
 @endpush

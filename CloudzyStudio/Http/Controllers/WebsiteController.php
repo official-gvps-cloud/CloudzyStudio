@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Validation\ValidationException;
 use Modules\Addons\CloudzyStudio\Support\Branding;
+use Modules\Addons\CloudzyStudio\Support\BuilderLibrary;
 use Modules\Addons\CloudzyStudio\Support\Catalog;
 use Modules\Addons\CloudzyStudio\Support\Draft;
 use Modules\Addons\CloudzyStudio\Support\Media;
@@ -50,6 +51,21 @@ class WebsiteController
             $page = $repairedPage;
         }
 
+        $sectionPresets = SectionPresets::all();
+        foreach ($sectionPresets as $key => $preset) {
+            $sectionPresets[$key]['preview'] = BuilderLibrary::previewSection($preset['section']);
+        }
+        foreach (BuilderLibrary::presets() as $key => $preset) {
+            $sectionPresets[$key] = $preset + ['preview' => BuilderLibrary::previewSection($preset['section'])];
+        }
+        $pageTemplates = PageTemplates::all();
+        foreach ($pageTemplates as $key => $template) {
+            $pageTemplates[$key]['preview'] = BuilderLibrary::previewDocument($template['document']);
+        }
+        foreach (BuilderLibrary::templates() as $key => $template) {
+            $pageTemplates[$key] = $template + ['preview' => BuilderLibrary::previewDocument($template['document'])];
+        }
+
         return view('cloudzy-studio::admin.website', [
             'page' => $page,
             'publishedPage' => $publishedPage,
@@ -60,8 +76,10 @@ class WebsiteController
             'widgets' => Page::widgets(),
             'layouts' => Page::LAYOUTS,
             'paddings' => Page::PADDING,
-            'sectionPresets' => SectionPresets::all(),
-            'pageTemplates' => PageTemplates::all(),
+            'sectionPresets' => $sectionPresets,
+            'sectionPresetGroups' => BuilderLibrary::grouped($sectionPresets, 'Classic sections'),
+            'pageTemplates' => $pageTemplates,
+            'pageTemplateGroups' => BuilderLibrary::grouped($pageTemplates, 'Classic templates'),
             'widgetRegistry' => Widgets::forBuilder(),
             'themeActive' => Takeover::active(),
         ]);

@@ -23,11 +23,11 @@ final class Decoration
      * default = preserve legacy theme behavior (auth aurora, flat client
      * background); none = strictly flat backgrounds across all page types.
      */
-    /** The nine options exposed by the Style Builder. */
-    public const CHOICES = ['default', 'none', 'contour', 'aurora', 'mesh', 'orbs', 'grid', 'glow', 'noise'];
+    /** The eleven options exposed by the Style Builder. */
+    public const CHOICES = ['default', 'none', 'contour', 'aurora', 'mesh', 'orbs', 'grid', 'glow', 'noise', 'waves', 'blobs'];
 
     /** `swirl` remains accepted for settings saved by earlier addon builds. */
-    public const VALUES = ['default', 'none', 'contour', 'swirl', 'aurora', 'mesh', 'orbs', 'grid', 'glow', 'noise'];
+    public const VALUES = ['default', 'none', 'contour', 'swirl', 'aurora', 'mesh', 'orbs', 'grid', 'glow', 'noise', 'waves', 'blobs'];
 
     public const LABELS = [
         'default' => 'Default',
@@ -40,6 +40,8 @@ final class Decoration
         'grid' => 'Grid',
         'glow' => 'Glow',
         'noise' => 'Noise',
+        'waves' => 'Waves',
+        'blobs' => 'Corner blobs',
     ];
 
     public static function sanitize(mixed $value): string

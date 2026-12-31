@@ -8,12 +8,18 @@ namespace Modules\Addons\CloudzyStudio\Support;
  * Every decoration is a pure CSS layer (::before with gradients / masks),
  * so nothing is fetched and nothing the admin picks can inject CSS:
  * only whitelisted names are stored and printed as modifier classes.
- * `contour` is the old Stratosphere ring pattern restored.
+ * `contour` is the old Stratosphere ring pattern restored. `waves` and
+ * `blobs` are the Phase-2 additions and exist in BOTH this per-section
+ * registry and the theme-wide `Decoration` choice list — the Style
+ * screen's Background select writes `Decoration` (which also has
+ * `aurora`/`mesh`, intentionally absent here because a section layer does
+ * not reproduce a whole-page aurora), so the two lists share every value
+ * they both can express.
  */
 final class Decor
 {
     /** @var array<int, string> */
-    public const DECORS = ['none', 'contour', 'orbs', 'grid', 'glow', 'noise'];
+    public const DECORS = ['none', 'contour', 'orbs', 'grid', 'glow', 'noise', 'waves', 'blobs'];
 
     public const LABELS = [
         'none' => 'None',
@@ -22,6 +28,8 @@ final class Decor
         'grid' => 'Hairline grid',
         'glow' => 'Brand glow',
         'noise' => 'Subtle noise',
+        'waves' => 'Bottom waves',
+        'blobs' => 'Corner blobs',
     ];
 
     public static function sanitize(mixed $value): string

@@ -29,6 +29,10 @@ class AssetController
         'page-template-operations.js' => ['application/javascript', 'js'],
         'page-canvas.css' => ['text/css', 'css'],
         'page-canvas.js' => ['application/javascript', 'js'],
+        'emails.css' => ['text/css', 'css'],
+        'email-templates.js' => ['application/javascript', 'js'],
+        'site-pages.css' => ['text/css', 'css'],
+        'site-pages.js' => ['application/javascript', 'js'],
     ];
 
     /**

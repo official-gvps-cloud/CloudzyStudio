@@ -5,6 +5,7 @@ namespace Modules\Addons\CloudzyStudio\Http\Controllers;
 use App\Models\Setting;
 use App\Services\ThemeService;
 use Illuminate\Http\Request;
+use Modules\Addons\CloudzyStudio\CloudzyStudioModule;
 use Modules\Addons\CloudzyStudio\Support\Decoration;
 use Modules\Addons\CloudzyStudio\Support\Settings;
 use Modules\Addons\CloudzyStudio\Support\Style;
@@ -60,6 +61,52 @@ class StyleController
         ThemeService::clearCache();
 
         return back()->with('success', $request->boolean('dark_mode_enabled') ? 'Dark mode enabled.' : 'Dark mode disabled.');
+    }
+
+    /**
+     * Stream the Style Builder's configuration — the style row, the layout
+     * row and the background decoration — as one JSON file. Round-trips
+     * through the import action below; the same values the Save button
+     * persists.
+     */
+    public function export()
+    {
+        $payload = json_encode(
+            Settings::exportAppearance(),
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        );
+
+        return response()->streamDownload(function () use ($payload) {
+            echo $payload;
+        }, 'cloudzy-style-v'.CloudzyStudioModule::ASSET_VERSION.'.json', [
+            'Content-Type' => 'application/json',
+        ]);
+    }
+
+    /**
+     * Import a previously exported style configuration. The payload must
+     * pass the same shape whitelist Settings::importAppearance() enforces
+     * (unknown keys, wrong kinds and oversized files are rejected); on
+     * success every part is saved through the exact save path the Style
+     * Builder's own submit uses.
+     */
+    public function import(Request $request)
+    {
+        $request->validate([
+            'import_file' => ['required', 'file', 'max:'.(int) ceil(Settings::APPEARANCE_EXPORT_LIMIT / 1024)],
+        ]);
+
+        try {
+            $json = (string) $request->file('import_file')->getContent();
+            $payload = json_decode($json, true, Settings::MAX_IMPORT_DEPTH);
+            if (! is_array($payload) || ! Settings::importAppearance($payload)) {
+                return back()->withErrors(['import_file' => 'This file is not a Cloudzy Studio style configuration export.']);
+            }
+        } catch (\Throwable) {
+            return back()->withErrors(['import_file' => 'This file could not be read as a style configuration.']);
+        }
+
+        return back()->with('success', 'Style configuration imported.');
     }
 
     /**
@@ -161,8 +208,10 @@ class StyleController
 
         // The preview's shell branch (sidebar vs topbar) is chosen server-side,
         // so an unsaved Navigation change re-renders the frame through ?nav=.
-        // Everything else keeps flowing through postMessage live.
-        $layout = Settings::layout();
+        // Everything else keeps flowing through postMessage live. The sign-in
+        // page previews the logged-out audience, so the Layout section's
+        // guest overrides show up on the page they apply to.
+        $layout = Settings::layoutFor($page === 'login');
         $navOverride = $request->query('nav');
         if (is_string($navOverride) && in_array($navOverride, ['sidebar', 'topbar'], true)) {
             $layout['navigation'] = $navOverride;

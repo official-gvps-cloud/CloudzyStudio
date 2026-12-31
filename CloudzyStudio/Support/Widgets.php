@@ -198,7 +198,7 @@ final class Widgets
             ],
             'tabs' => [
                 'label' => 'Tabs',
-                'icon' => 'ri-folder-tab-line',
+                'icon' => 'ri-layout-top-line',
                 'category' => 'Marketing',
                 'fields' => [
                     ['key' => 'title', 'type' => 'text', 'label' => 'Title', 'max' => 160],
@@ -212,6 +212,28 @@ final class Widgets
                 'fields' => [
                     ['key' => 'url', 'type' => 'url', 'label' => 'YouTube / Vimeo URL'],
                     ['key' => 'title', 'type' => 'text', 'label' => 'Caption', 'max' => 160],
+                ],
+            ],
+            'illustration' => [
+                'label' => 'Illustration',
+                'icon' => 'ri-landscape-line',
+                'category' => 'Marketing',
+                'fields' => [
+                    ['key' => 'eyebrow', 'type' => 'text', 'label' => 'Eyebrow', 'max' => 100],
+                    ['key' => 'title', 'type' => 'text', 'label' => 'Title', 'max' => 160],
+                    ['key' => 'text', 'type' => 'textarea', 'label' => 'Text', 'max' => 600, 'rows' => 3],
+                    ['key' => 'button_label', 'type' => 'text', 'label' => 'Button label', 'max' => 80],
+                    ['key' => 'button_url', 'type' => 'url', 'label' => 'Button URL'],
+                    ['key' => 'note', 'type' => 'text', 'label' => 'Note', 'max' => 160],
+                ],
+                // Variant keys are stored inside saved documents: the six
+                // launch names keep their exact spelling so existing pages
+                // keep rendering. New artwork appends; the theme renderer
+                // (views/page/illustration.blade.php) draws every key here.
+                'variants' => [
+                    'banner', 'panel', 'wordpress', 'migration', 'support', 'studio',
+                    'cloud-servers', 'vps-rack', 'ssl-shield', 'domain-globe', 'database',
+                    'security-scan', 'cdn', 'backup', 'monitoring', 'team', 'rocket', 'mail', 'checkout',
                 ],
             ],
 

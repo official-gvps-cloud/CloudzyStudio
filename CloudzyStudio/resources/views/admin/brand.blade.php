@@ -238,7 +238,7 @@
     {{-- Site logo and favicon: the former Setup → Appearance → Themes cards. --}}
     <form method="POST" action="{{ route('cloudzy.admin.brand.assets') }}" enctype="multipart/form-data">
         @csrf
-        <div class="cza-card">
+        <div class="cza-card" id="site-logo">
             <div class="cza-card__head">
                 <div>
                     <h2 class="cza-card__title">Site logo &amp; favicon</h2>
@@ -258,6 +258,14 @@
                         @endif
                         <input type="file" name="logo" id="cz-site-logo" accept=".png,.jpg,.jpeg,.webp">
                         <span class="cza-hint">PNG, JPG or WebP up to 2 MB.</span>
+                        @if($logoPath === '' && !empty($studioLogoAvailable))
+                        <label class="cza-check" style="margin-top:8px;">
+                            <input type="hidden" name="use_studio_logo" value="0">
+                            <input type="checkbox" name="use_studio_logo" value="1" @checked(old('use_studio_logo', '0') === '1')>
+                            Use the current Studio brand logo as the site logo
+                        </label>
+                        <span class="cza-hint">Saves an independent re-encoded copy in public/branding; deleting one logo leaves the other intact.</span>
+                        @endif
                     </div>
                     <div class="cza-field">
                         <label for="cz-site-favicon">Favicon</label>

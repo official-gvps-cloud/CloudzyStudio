@@ -98,7 +98,7 @@ final class Style
     public const INPUT_KEYS = [
         'primary', 'secondary', 'accent', 'neutral', 'neutral_dark',
         'font_body', 'font_heading', 'radius_base', 'shadow_blur',
-        'shadow_strength', 'shadow_offset',
+        'shadow_strength', 'shadow_offset', 'shadow_hue',
     ];
 
     public const INPUT_DEFAULTS = [
@@ -113,6 +113,9 @@ final class Style
         'shadow_blur' => 24,
         'shadow_strength' => 8,
         'shadow_offset' => 2,
+        // '' keeps the shipped behaviour: the shadow hue is derived from the
+        // neutral base in light mode and pure black in dark mode.
+        'shadow_hue' => '',
     ];
 
     /** Curated fonts. Stacks end in system fonts so nothing breaks offline. */
@@ -279,8 +282,35 @@ final class Style
                 $inputs[$key] = max($min, min($max, (int) round((float) $raw[$key])));
             }
         }
+        // The shadow hue is optional: '' (or an unparseable value) keeps the
+        // generator's neutral-derived default instead of being stored as a
+        // broken colour.
+        if (array_key_exists('shadow_hue', $raw) && is_string($raw['shadow_hue'])) {
+            $hue = trim($raw['shadow_hue']);
+            $inputs['shadow_hue'] = $hue === '' ? '' : (Palette::normalize($hue) ?? '');
+        }
 
         return $inputs;
+    }
+
+    /**
+     * Display-only tint/shade scale for the Brand colours section: the base
+     * colour plus two tints and two shades at fixed lightness steps. Pure
+     * presentation — nothing here feeds the token pipeline.
+     *
+     * @return array<int, array{label: string, hex: string}>
+     */
+    public static function derivedScale(string $hex): array
+    {
+        $base = Palette::normalize($hex) ?? '#64748b';
+
+        return [
+            ['label' => 'Tint 2', 'hex' => Palette::lighten($base, 24)],
+            ['label' => 'Tint 1', 'hex' => Palette::lighten($base, 12)],
+            ['label' => 'Base', 'hex' => $base],
+            ['label' => 'Shade 1', 'hex' => Palette::darken($base, 12)],
+            ['label' => 'Shade 2', 'hex' => Palette::darken($base, 24)],
+        ];
     }
 
     /**
@@ -318,7 +348,11 @@ final class Style
         $blur = max(8, min(48, (int) $inputs['shadow_blur']));
         $strength = max(2, min(20, (int) $inputs['shadow_strength'])) / 100;
         $offset = max(1, min(6, (int) $inputs['shadow_offset']));
-        $shadowHue = $dark ? '#000000' : Palette::darken($n, 42);
+        // An explicit shadow hue (the generator input) wins in both schemes;
+        // otherwise light mode derives the hue from the neutral base and dark
+        // mode stays on pure black, exactly as before the input existed.
+        $shadowHue = Palette::normalize((string) ($inputs['shadow_hue'] ?? ''))
+            ?? ($dark ? '#000000' : Palette::darken($n, 42));
 
         if (! $dark) {
             $tokens = [
@@ -405,7 +439,7 @@ final class Style
                 'link_color' => Palette::hslToHex($pH, 70, 70),
                 'link_hover_color' => Palette::hslToHex($pH, 75, 78),
                 'heading_color' => Palette::tone($p, 14, 95),
-                'card_shadow' => Palette::alpha('#000000', min(0.5, $strength * 2.4)),
+                'card_shadow' => Palette::alpha($shadowHue, min(0.5, $strength * 2.4)),
                 'input_bg' => Palette::tone($p, 22, 13),
                 'input_border' => Palette::tone($p, 14, 24),
                 'input_focus_border' => Palette::hslToHex($pH, $pS, 58),

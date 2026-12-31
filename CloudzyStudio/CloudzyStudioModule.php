@@ -12,18 +12,19 @@ use Modules\Addons\CloudzyStudio\Support\Style;
  * Cloudzy Studio.
  *
  * The admin half of the Cloudzy theme: a Style Builder that generates the
- * whole design from a handful of brand inputs, a Website tab for the public
- * homepage, brand identity fields and a style library. The theme renders;
+ * whole design from a handful of brand inputs, website and email editors,
+ * brand identity fields and a style library. The theme renders;
  * this addon decides what to render — and both ship separately, so a PNLCS
  * install can run the theme without the addon.
  *
- * Everything is stored in PNLCS's own addon_settings table; the addon owns
- * no database tables.
+ * Studio uses addon_settings and the corresponding PNLCS records for native
+ * settings and email templates. The addon owns no database tables.
  */
 class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
 {
     /** Cache-busting version for the asset route. Keep in step with getVersion(). */
-    public const VERSION = '1.0.3';
+    public const VERSION = '1.1.0';
+    public const ASSET_VERSION = self::VERSION.'-10';
 
     public function getName(): string
     {
@@ -37,12 +38,12 @@ class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
 
     public function getDescription(): string
     {
-        return 'Style Builder, layout and homepage builder for the Cloudzy theme.';
+        return 'Design the Cloudzy website, manage pages and style email templates.';
     }
 
     public function getVersion(): string
     {
-        return '1.0.3';
+        return '1.1.0';
     }
 
     public function getAuthor(): string
@@ -56,6 +57,23 @@ class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
     public function changelog(): array
     {
         return [
+            [
+                'version' => '1.1.0',
+                'date' => '2026-12-30',
+                'changes' => [
+                    'New Pages screen: individual overrides for /about, /ssl and /guides/mail-setup with draft preview, per-page History (12 snapshots), reversible reset, and the shipped PNLCS page staying live until the first save. Disabling Studio serves the core pages again, including the installation-derived host names on the mail guide.',
+                    'Pages registry widened to every legal document: one legal/<slug> entry per served document (core DOCUMENTS plus the theme.json legal block), a theme override stub for the core legal view, and Import PNLCS default — the shipped page content is converted into an unsaved draft (headings plus allowlisted rich text, tables included) to edit before any save.',
+                    'The illustrated builder library grows: thirteen new original-artwork illustration scenes (cloud servers, VPS rack, SSL shield, domain globe, database, security scan, CDN, backup, monitoring, team, rocket, mail, checkout) beside the six launch scenes, seven new section presets (stat band, FAQ accordion, pricing table, newsletter invite, contact split, reviews wall, team grid) and fuller starter templates.',
+                    'Style Builder background choices gain Waves and Corner blobs — pure CSS layers for whole pages (body layers in theme.css/auth.css) and per section (website.css) alongside the existing nine choices.',
+                    'The rich-text widget keeps allowlisted tables and inline code so legal and setup content keeps its shape; scripts, handlers and styles are still stripped.',
+                    'New Email templates screen behind the core manage_email_templates permission: edits the SAME core email_templates rows per language, with a sandboxed, CSP-locked preview filled from sample merge data, merge-field chips, and the same custom-flag rule the core screen applies. Nothing is ever sent from Studio.',
+                    'Website builder: the illustrated library adds hosting and agency section presets plus two full-page starter templates built on the new original-artwork illustration widget (animated banner, control panel, WordPress split, migration scene, support desk, studio banner) with scheme-aware CSS animation, reduced-motion support, and schematic wireframe previews generated from the same documents.',
+                    'Style Builder: the preset selector is a compact dropdown with brand swatches, and the variable editor gained a name/token filter, live counts and pinned scheme tabs kept in sync with the preview scheme.',
+                    'Brand: an explicit opt-in can copy the Studio brand logo to an empty PNLCS site logo as an independent re-encoded file; the dashboard setup checklist now points its logo step at the Brand screen, Site logo card.',
+                    'Admin chrome fix: a collapsed core admin sidebar no longer leaves a ghost column/gap under the top bar at any viewport width.',
+                    'Security hardening: scheme-lookalike hrefs (javascript:// and friends) are rejected without relying on parse_url, section background colours are palette-validated at render, remote logo URLs must be https, the logo copy is staged outside public/ before re-encoding, email previews answer no-store, and omitted disabled/plaintext flags keep their stored values.',
+                ],
+            ],
             [
                 'version' => '1.0.3',
                 'date' => '2026-12-26',

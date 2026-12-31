@@ -3,7 +3,9 @@
 use Illuminate\Support\Facades\Route;
 use Modules\Addons\CloudzyStudio\Http\Controllers\AssetController;
 use Modules\Addons\CloudzyStudio\Http\Controllers\BrandingController;
+use Modules\Addons\CloudzyStudio\Http\Controllers\EmailTemplatesController;
 use Modules\Addons\CloudzyStudio\Http\Controllers\LibraryController;
+use Modules\Addons\CloudzyStudio\Http\Controllers\SitePageController;
 use Modules\Addons\CloudzyStudio\Http\Controllers\StyleController;
 use Modules\Addons\CloudzyStudio\Http\Controllers\ThemeController;
 use Modules\Addons\CloudzyStudio\Http\Controllers\WebsiteController;
@@ -38,6 +40,10 @@ Route::middleware(['web', 'admin.auth', 'admin.2fa', 'admin.permission:manage_se
         Route::post('style/tokens', [StyleController::class, 'tokens'])->name('style.tokens');
         Route::post('style/preview-tokens', [StyleController::class, 'previewTokens'])->name('style.preview-tokens');
         Route::post('style/darkmode', [StyleController::class, 'darkMode'])->name('style.darkmode');
+        // Config import/export: the Style screen's own configuration file,
+        // guarded by the same group middleware as the save route above.
+        Route::get('style/export', [StyleController::class, 'export'])->name('style.export');
+        Route::post('style/import', [StyleController::class, 'import'])->name('style.import');
         Route::get('preview/{page}', [StyleController::class, 'preview'])->name('style.preview')->where('page', '[a-z]+');
 
         // Website (freeform homepage builder)
@@ -56,6 +62,37 @@ Route::middleware(['web', 'admin.auth', 'admin.2fa', 'admin.permission:manage_se
         Route::post('website/revisions/{id}/preview', [WebsiteController::class, 'previewRevision'])->name('website.revisions.preview')->where('id', '[a-f0-9]{12}');
         Route::post('website/revisions/{id}/restore', [WebsiteController::class, 'restoreRevision'])->name('website.revisions.restore')->where('id', '[a-f0-9]{12}');
         Route::post('website/revisions/{id}/delete', [WebsiteController::class, 'deleteRevision'])->name('website.revisions.delete')->where('id', '[a-f0-9]{12}');
+
+        Route::get('pages', [SitePageController::class, 'index'])->name('pages');
+        // The key is a managed page: `about`, `ssl`, `mail-setup` or a
+        // `legal/<slug>` document (SitePages::isValidKey 404s unknown ones),
+        // so the pattern allows exactly one optional legal segment. Digits
+        // are allowed because SitePages::legalEntries() accepts slugs matching
+        // /^[a-z0-9-]{1,40}$/.
+        Route::prefix('pages/{key}')->name('pages.')->where(['key' => '(?:legal/)?[a-z0-9-]+', 'id' => '[a-f0-9]{12}'])->group(function () {
+            Route::get('/', [SitePageController::class, 'edit'])->name('edit');
+            Route::post('/', [SitePageController::class, 'save'])->name('save');
+            Route::post('reset', [SitePageController::class, 'reset'])->name('reset');
+            Route::post('preview', [SitePageController::class, 'preview'])->name('preview');
+            Route::post('import', [SitePageController::class, 'import'])->name('import');
+            Route::get('revisions', [SitePageController::class, 'revisions'])->name('revisions');
+            Route::post('revisions/{id}/restore', [SitePageController::class, 'restoreRevision'])->name('revisions.restore');
+            Route::post('revisions/{id}/delete', [SitePageController::class, 'deleteRevision'])->name('revisions.delete');
+        });
+
+        Route::middleware('admin.permission:manage_email_templates')->where(['template' => '[0-9]+'])->group(function () {
+            Route::get('emails', [EmailTemplatesController::class, 'index'])->name('emails');
+            Route::post('emails/{template}', [EmailTemplatesController::class, 'save'])->name('emails.save');
+            Route::post('emails/{template}/reset', [EmailTemplatesController::class, 'reset'])->name('emails.reset');
+            Route::get('emails/{template}/preview', [EmailTemplatesController::class, 'preview'])->name('emails.preview');
+            Route::post('emails/{template}/preview', [EmailTemplatesController::class, 'previewDraft'])->name('emails.preview-draft');
+            // Per-template History: list snapshots, restore one through the
+            // normal save semantics (same guards as every other email route).
+            Route::get('emails/{template}/history', [EmailTemplatesController::class, 'history'])->name('emails.history');
+            Route::post('emails/{template}/history/{id}/restore', [EmailTemplatesController::class, 'restoreHistory'])
+                ->where('id', '[a-f0-9]{12}')
+                ->name('emails.history.restore');
+        });
 
         // Brand — Studio identity plus the PNLCS white-label, logo and favicon
         // that used to live on Setup → Appearance.

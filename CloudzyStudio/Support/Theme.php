@@ -64,6 +64,21 @@ final class Theme
         }
     }
 
+    /**
+     * Whether this request belongs to a signed-out visitor (the default
+     * auth guard is the client area's own). Never throws: outside a web
+     * request there is no session to consult, and the layout then resolves
+     * for the main (signed-in) audience.
+     */
+    private static function isGuestRequest(): bool
+    {
+        try {
+            return auth()->check() === false;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public static function page(): array
     {
         try {
@@ -100,7 +115,12 @@ final class Theme
             $style = Settings::style();
             $view = [
                 'tokens' => $style['tokens'],
-                'layout' => Settings::layout(),
+                // Logged-out visitors get the guest layout overrides layered
+                // in; the default auth guard tells us which audience this
+                // request belongs to. Client area only — the Style Builder's
+                // preview passes its audience to Settings::layoutFor()
+                // itself, because an admin route is never "signed out".
+                'layout' => Settings::layoutFor(self::isGuestRequest()),
                 'branding' => Settings::branding(),
                 'seo' => Settings::seoForRoute($routeName),
                 'fonts_link' => Style::fontsLink($style['inputs']),

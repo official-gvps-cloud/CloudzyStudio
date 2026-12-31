@@ -28,6 +28,15 @@
     var previewFrame = form.querySelector('[data-cz-preview-frame]');
     var previewBox = form.querySelector('[data-cz-preview]');
     var previewUrl = form.querySelector('[data-cz-preview-url]');
+    // Unsaved-changes pill: any edit to a named field marks the form dirty;
+    // saving or resetting reloads the page, which clears it.
+    var dirtyPill = form.querySelector('[data-cz-dirty-pill]');
+    var dirty = false;
+    function markDirty() {
+        if (dirty) { return; }
+        dirty = true;
+        if (dirtyPill) { dirtyPill.hidden = false; }
+    }
     var debounceTimer = null;
     var scheme = 'light';
     var lastGenerated = null;
@@ -236,6 +245,103 @@
         }
     });
 
+    /* Compact preset dropdown: the radio inputs stay the source of truth for
+       the native POST; this only decorates the <details> disclosure — it
+       mirrors the checked preset (name + brand swatches) into the summary,
+       closes on pick/Escape/outside-click, and hands focus to the checked
+       option when the list opens so the arrow keys can walk the radios.
+       Without JavaScript the details and radios still work natively: the
+       summary toggles with Enter/Space and the group posts with the form. */
+    var presetPicker = form.querySelector('[data-cz-picker="preset"]');
+    if (presetPicker) {
+        var pickerToggle = presetPicker.querySelector('[data-cz-picker-toggle]');
+        var pickerValue = presetPicker.querySelector('[data-cz-picker-value]');
+        var pickerSwatches = presetPicker.querySelector('[data-cz-picker-swatches]');
+        var pickerRadios = Array.prototype.slice.call(presetPicker.querySelectorAll('[data-cz-preset]'));
+
+        var selectedPresetRadio = function () {
+            return pickerRadios.filter(function (radio) { return radio.checked; })[0] || null;
+        };
+
+        // Copy the checked option's name and chip colours into the collapsed
+        // summary so the closed control still identifies the active preset.
+        var syncPresetSummary = function () {
+            var checked = selectedPresetRadio();
+            if (!checked) { return; }
+            var option = checked.closest('label');
+            var name = option ? option.querySelector('.cza-preset__name') : null;
+            if (name && pickerValue) { pickerValue.textContent = name.textContent; }
+            if (pickerSwatches) {
+                pickerSwatches.textContent = '';
+                if (option) {
+                    option.querySelectorAll('.cza-preset__chip').forEach(function (chip) {
+                        pickerSwatches.appendChild(chip.cloneNode(true));
+                    });
+                }
+            }
+            pickerRadios.forEach(function (radio) {
+                var row = radio.closest('label');
+                if (row) { row.classList.toggle('is-selected', radio.checked); }
+            });
+        };
+
+        var setPickerOpen = function (open) {
+            presetPicker.open = open;
+            if (pickerToggle) { pickerToggle.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+        };
+
+        // Opening the list moves focus onto the checked radio; the native
+        // radio group then walks the options with the arrow keys.
+        presetPicker.addEventListener('toggle', function () {
+            setPickerOpen(presetPicker.open);
+            if (presetPicker.open) {
+                var target = selectedPresetRadio() || pickerRadios[0];
+                if (target && target.focus) { target.focus(); }
+            }
+        });
+
+        // ArrowDown/ArrowUp on the closed summary open the list directly
+        // (Enter/Space already toggle it natively).
+        if (pickerToggle) {
+            pickerToggle.setAttribute('aria-expanded', presetPicker.open ? 'true' : 'false');
+            pickerToggle.addEventListener('keydown', function (event) {
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') { return; }
+                event.preventDefault();
+                setPickerOpen(true);
+                var target = event.key === 'ArrowUp' ? pickerRadios[pickerRadios.length - 1] : (selectedPresetRadio() || pickerRadios[0]);
+                if (target && target.focus) { target.focus(); }
+            });
+        }
+
+        // Escape closes from anywhere inside the list and returns focus to
+        // the summary; a click outside closes without stealing focus.
+        presetPicker.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && presetPicker.open) {
+                event.stopPropagation();
+                setPickerOpen(false);
+                if (pickerToggle && pickerToggle.focus) { pickerToggle.focus(); }
+            }
+        });
+        document.addEventListener('click', function (event) {
+            if (presetPicker.open && (!event.target || !presetPicker.contains(event.target))) {
+                setPickerOpen(false);
+            }
+        });
+
+        // Picking a preset updates the summary and collapses the list; the
+        // data-cz-preset change listener above then refills the Quick inputs
+        // and re-derives the tokens as before.
+        pickerRadios.forEach(function (radio) {
+            radio.addEventListener('change', function () {
+                syncPresetSummary();
+                setPickerOpen(false);
+                if (pickerToggle && pickerToggle.focus) { pickerToggle.focus(); }
+            });
+        });
+
+        syncPresetSummary();
+    }
+
     /* Mirror typed, picked and preset colours without overwriting partial input. */
     var pickers = new WeakMap();
     function syncPicker(input) {
@@ -284,9 +390,94 @@
             container.classList.remove('is-modified');
             var picker = container.querySelector('input[type="color"]');
             if (picker && /^#[0-9a-f]{6}$/i.test(field.value)) { picker.value = field.value; }
+            markDirty();
             schedulePreviewPush();
         });
     });
+
+    /* Variable filter: narrows the rows of the active scheme by their label
+       or token name, plus an optional group chip. Non-matching rows hide,
+       groups that end up empty leave the flow, an active query opens the
+       groups it still matches, and the count doubles as a polite live
+       region. Escape clears; switching the scheme below re-applies the
+       same filter to the newly shown panel. */
+    var varSearch = form.querySelector('[data-cz-var-search]');
+    var activeVarGroup = '';
+    var refreshVarFilter = function () { /* replaced once the filter exists */ };
+    if (varSearch) {
+        var varCount = form.querySelector('[data-cz-var-count]');
+        var varEmpty = form.querySelector('[data-cz-var-empty]');
+        refreshVarFilter = function () {
+            var query = varSearch.value.trim().toLowerCase();
+            var panel = form.querySelector('[data-cz-vars-scheme]:not([hidden])');
+            if (!panel) { return; }
+            var filtering = query !== '' || activeVarGroup !== '';
+            var shown = 0;
+            var total = 0;
+            panel.querySelectorAll('[data-cz-var]').forEach(function (row) {
+                var label = row.querySelector('.cza-var__label');
+                var field = typeof row.querySelector === 'function' ? row.querySelector('[data-cz-token-input]') : null;
+                // The token key (row data-token, shown small under the label)
+                // is the technical name worth matching — not the input name,
+                // which embeds the scheme and would match on "light"/"dark".
+                // The current value matches too, so a pasted hex or px value
+                // finds the rows that carry it.
+                var haystack = ((label ? label.textContent : '')
+                    + ' ' + (row.getAttribute('data-token') || '')
+                    + ' ' + (field && typeof field.value === 'string' ? field.value : '')).toLowerCase();
+                var match = query === '' || haystack.indexOf(query) !== -1;
+                if (match && activeVarGroup !== '') {
+                    var group = typeof row.closest === 'function' ? row.closest('details') : null;
+                    match = !!group && group.getAttribute('data-cz-var-group') === activeVarGroup;
+                }
+                row.hidden = !match;
+                if (match) { shown++; }
+                total++;
+            });
+            panel.querySelectorAll('details').forEach(function (group) {
+                var visible = group.querySelectorAll('[data-cz-var]:not([hidden])').length;
+                group.hidden = filtering && visible === 0;
+                if (filtering) { group.open = visible > 0; }
+            });
+            if (varCount) { varCount.textContent = filtering ? shown + ' of ' + total : ''; }
+            if (varEmpty) { varEmpty.hidden = !filtering || shown > 0; }
+        };
+        varSearch.addEventListener('input', refreshVarFilter);
+        // The native search clear button fires `search`; keep the count honest.
+        varSearch.addEventListener('search', refreshVarFilter);
+        varSearch.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && varSearch.value !== '') {
+                event.stopPropagation();
+                varSearch.value = '';
+                refreshVarFilter();
+            }
+        });
+    }
+
+    /* Group chips with counts: one chip per token group narrows the list to
+       that group's rows (search composes on top); "All" resets. Real
+       buttons with aria-pressed so keyboard users get the same state. */
+    var varGroups = form.querySelector('[data-cz-var-groups]');
+    if (varGroups) {
+        var varChips = Array.prototype.slice.call(varGroups.querySelectorAll('[data-cz-var-chip]'));
+        var syncVarChips = function () {
+            varChips.forEach(function (chip) {
+                var value = chip.getAttribute('data-cz-var-chip') || '';
+                var active = value === activeVarGroup;
+                chip.classList.toggle('is-active', active);
+                chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        };
+        varChips.forEach(function (chip) {
+            chip.addEventListener('click', function () {
+                var value = chip.getAttribute('data-cz-var-chip') || '';
+                activeVarGroup = activeVarGroup === value ? '' : value;
+                syncVarChips();
+                refreshVarFilter();
+            });
+        });
+        syncVarChips();
+    }
 
     /* Scheme toggle: variable panel + preview scheme. */
     document.querySelectorAll('[data-cz-scheme-toggle]').forEach(function (group) {
@@ -303,6 +494,9 @@
                 form.querySelectorAll('[data-cz-vars-scheme]').forEach(function (panel) {
                     panel.hidden = panel.getAttribute('data-cz-vars-scheme') !== scheme;
                 });
+                // The filter matches against the visible panel, so re-apply
+                // it now that a different scheme's rows are shown.
+                refreshVarFilter();
                 pushToPreview();
             });
         });
@@ -332,15 +526,17 @@
                 pages.querySelectorAll('button').forEach(function (other) {
                     other.classList.toggle('is-active', other === button);
                 });
-                reloadPreviewShell(collectLayout().navigation || 'sidebar');
+                // The sign-in page previews the logged-out shell, so the
+                // server-side branch uses the guest navigation when set.
+                reloadPreviewShell(collectLayout(activePreviewPage() === 'login').navigation || 'sidebar');
             });
         });
     }
 
-    /* Layout toolbar: push navigation/shell changes to the preview without
+    /* Layout section: push navigation/shell changes to the preview without
        a reload. The preview receiver maps these onto the same data-cz-*
        attributes the real client layout renders server-side. */
-    function collectLayout() {
+    function collectLayout(forGuest) {
         var layout = {};
         form.querySelectorAll('[name^="layout["]').forEach(function (field) {
             var match = field.name.match(/^layout\[([^\]]+)\]$/);
@@ -360,6 +556,15 @@
             var cb = form.querySelector('input[type="checkbox"][name="layout[' + key + ']"]');
             if (cb) { layout[key] = cb.checked; }
         });
+        // The sign-in page previews the logged-out audience: overlay the
+        // non-empty guest overrides on the main values so the Layout
+        // section's visitor fields show up on the page they apply to.
+        if (forGuest) {
+            ['navigation', 'mode', 'footer'].forEach(function (key) {
+                var select = form.querySelector('select[name="layout[guest_' + key + ']"]');
+                if (select && select.value) { layout[key] = select.value; }
+            });
+        }
         // Mirror Settings::resolveLayout(): rail is derived from the sidebar
         // mode and never stored independently, so the preview engages or
         // releases the 3-column shell the same way a save does.
@@ -367,25 +572,38 @@
         return layout;
     }
 
+    // Which preview page chip is active (null when the chips are absent or
+    // the DOM stub does not implement the lookup).
+    function activePreviewPage() {
+        var chips = form.querySelector('[data-cz-preview-pages]');
+        if (!chips || typeof chips.querySelector !== 'function') { return null; }
+        var active = chips.querySelector('button[data-page].is-active');
+        return active ? active.getAttribute('data-page') : null;
+    }
+
     function pushLayout() {
         var win = iframeWindow();
         if (!win) { return; }
-        win.postMessage({ type: 'cloudzy-layout', layout: collectLayout() }, window.location.origin);
+        var forGuest = activePreviewPage() === 'login';
+        win.postMessage({ type: 'cloudzy-layout', layout: collectLayout(forGuest) }, window.location.origin);
     }
 
     // Side and Sidebar mode only affect the sidebar shell. Disable them
-    // (dimmed; the shared hidden hint is wired via aria-describedby) while Topbar navigation is selected so the
-    // toolbar never offers controls that would silently do nothing; a
-    // submit listener re-enables them so their saved values still POST.
+    // (dimmed; the shared hidden hints are wired via aria-describedby)
+    // while Topbar navigation is selected, for the main layout and the
+    // guest overrides alike, so the panel never offers controls that would
+    // silently do nothing; a submit listener re-enables them so their
+    // saved values still POST.
     function syncSidebarOnlyFields() {
-        var navigation = form.querySelector('select[name="layout[navigation]"]');
-        if (!navigation) { return; }
-        var sidebarMode = navigation.value !== 'topbar';
-        form.querySelectorAll('[data-cz-sidebar-only]').forEach(function (field) {
+        form.querySelectorAll('[data-cz-sidebar-only], [data-cz-guest-sidebar-only]').forEach(function (field) {
+            var guest = field.hasAttribute('data-cz-guest-sidebar-only');
+            var navigation = form.querySelector('select[name="layout[' + (guest ? 'guest_' : '') + 'navigation]"]');
+            if (!navigation) { return; }
+            var sidebarMode = navigation.value !== 'topbar';
             field.querySelectorAll('select').forEach(function (select) {
                 select.disabled = !sidebarMode;
             });
-            field.setAttribute('data-cz-sidebar-only', sidebarMode ? 'enabled' : 'disabled');
+            field.setAttribute(guest ? 'data-cz-guest-sidebar-only' : 'data-cz-sidebar-only', sidebarMode ? 'enabled' : 'disabled');
         });
     }
 
@@ -425,9 +643,18 @@
 
     form.addEventListener('change', function (event) {
         var target = event.target;
+        if (target && target.name) { markDirty(); }
         if (target && target.name && target.name.indexOf('layout[') === 0) {
             if (target.name === 'layout[navigation]') {
                 reloadPreviewShell(target.value);
+            } else if (target.name === 'layout[guest_navigation]') {
+                // The shell branch is server-rendered; switching the guest
+                // navigation re-renders the sign-in preview the same way.
+                pushLayout();
+                if (activePreviewPage() === 'login') {
+                    var guestNav = form.querySelector('select[name="layout[guest_navigation]"]');
+                    reloadPreviewShell(guestNav && guestNav.value ? guestNav.value : 'sidebar');
+                }
             } else {
                 pushLayout();
             }
@@ -435,11 +662,18 @@
         }
     });
 
+    /* Any typed edit marks the form dirty (the pill appears); the pill
+       hides again on submit, and a full page reload after save/reset
+       clears the state. */
+    form.addEventListener('input', function (event) {
+        if (event.target && event.target.name) { markDirty(); }
+    });
+
     /* Submit: only real exceptions are stored as overrides. */
     form.addEventListener('submit', function () {
         // Disabled sidebar-only selects must still carry their pre-switch
         // values so a Topbar save never silently resets side/mode.
-        form.querySelectorAll('[data-cz-sidebar-only] select').forEach(function (select) {
+        form.querySelectorAll('[data-cz-sidebar-only] select, [data-cz-guest-sidebar-only] select').forEach(function (select) {
             select.disabled = false;
         });
         form.querySelectorAll('[data-cz-token-input]').forEach(function (field) {
@@ -447,6 +681,7 @@
             if (!container) { return; }
             field.disabled = field.value === container.getAttribute('data-generated');
         });
+        if (dirtyPill) { dirtyPill.hidden = true; }
     });
     window.addEventListener('pageshow', function () {
         form.querySelectorAll('[data-cz-token-input]').forEach(function (field) { field.disabled = false; });
@@ -481,16 +716,29 @@
 
     // Seed a preview that finished loading before this deferred script ran;
     // the load listener above reapplies the current value after every reload.
-    // The toolbar is position:sticky; shadow it once it pins to the top of
-    // the viewport so scrolled content reads as passing under the bar.
-    var stuckBar = form.querySelector('.cza-toolbar');
-    if (stuckBar) {
+    // The preview pane is position:sticky; shadow it once it pins below the
+    // sticky shell header so scrolled content reads as passing under it.
+    if (previewBox) {
         var syncStuck = function () {
-            stuckBar.classList.toggle('is-stuck', stuckBar.getBoundingClientRect().top <= 1);
+            previewBox.classList.toggle('is-stuck', previewBox.getBoundingClientRect().top <= 1);
         };
         syncStuck();
         window.addEventListener('scroll', syncStuck, { passive: true });
     }
+
+    /* Shadow generator rows: keep the trailing <output> in step with the
+       slider (the preview itself re-derives through the token engine). */
+    form.querySelectorAll('input[type="range"][data-cz-shadow-unit]').forEach(function (slider) {
+        var output = slider.closest('.cza-shadow-row');
+        output = output ? output.querySelector('[data-cz-shadow-output]') : null;
+        if (!output) { return; }
+        var syncShadowOutput = function () {
+            output.textContent = slider.value + slider.getAttribute('data-cz-shadow-unit');
+        };
+        slider.addEventListener('input', syncShadowOutput);
+        slider.addEventListener('change', syncShadowOutput);
+        syncShadowOutput();
+    });
 
     syncSidebarOnlyFields();
     handlePreviewLoad();

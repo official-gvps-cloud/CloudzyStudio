@@ -78,7 +78,16 @@ final class Page
 
 
     /** Tags allowed inside an html widget. */
-    private const HTML_ALLOWED_TAGS = ['p', 'br', 'strong', 'em', 'b', 'i', 'u', 'a', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'span'];
+    private const HTML_ALLOWED_TAGS = [
+        'p', 'br', 'strong', 'em', 'b', 'i', 'u', 'a', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'span',
+        // Tables: the shipped legal documents tabulate seller details and
+        // mail server settings; "Import PNLCS default" carries them through
+        // this allowlist. No attributes are ever kept, so a table cell can
+        // carry no more than text.
+        'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
+        // Inline code: legal and setup texts quote commands and ports.
+        'code', 'small',
+    ];
 
     /** Elements whose contents are never meaningful as rich text. */
     private const HTML_DROP_CONTENT_TAGS = ['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript'];
@@ -678,15 +687,13 @@ final class Page
         if (preg_match('#^(?:mailto|tel):#i', $url) === 1) {
             return mb_substr($url, 0, 2000);
         }
-        try {
-            $scheme = parse_url($url, PHP_URL_SCHEME);
-        } catch (\Throwable) {
-            return null;
-        }
-
         // Legacy rich text often carries scheme-less relative links; keep
-        // them, but a parsed non-http scheme is still an unsafe destination.
-        return $scheme === null || $scheme === false ? mb_substr($url, 0, 2000) : null;
+        // them. "Has a scheme" is decided by inspection, not by parse_url:
+        // the parser returns false for seriously malformed URLs, and reading
+        // that failure as "no scheme" would let javascript://:80x%0Aalert(1)
+        // through as a relative link. Any colon before the first /?# is a
+        // scheme delimiter, and only http(s)/mailto/tel passed above.
+        return preg_match('~^[^/?#]*:~', $url) !== 1 ? mb_substr($url, 0, 2000) : null;
     }
 
     private static function sanitizeBackground(string $value): string

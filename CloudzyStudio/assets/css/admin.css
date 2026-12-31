@@ -20,9 +20,37 @@
     --cza-radius: 10px;
     --cza-radius-sm: 6px;
     --cza-shadow: 0 1px 2px rgba(10, 12, 14, 0.04), 0 8px 24px rgba(10, 12, 14, 0.06);
+    /* Spacing scale: the rhythm every touched margin/padding/gap uses. */
+    --cza-space-1: 4px;
+    --cza-space-2: 8px;
+    --cza-space-3: 12px;
+    --cza-space-4: 16px;
+    --cza-space-5: 24px;
+    /* One shared control height for selects, inputs, buttons and segmented
+       controls (the old 36px baseline, tightened). */
+    --cza-control-h: 34px;
+    /* Sticky header reference height; the sticky bars below it align here. */
+    --cza-header-h: 56px;
     color: var(--cza-ink);
     font-size: 13.5px;
     line-height: 1.55;
+}
+
+/* The shared uppercase micro-label component: 11px, letter-spaced, muted.
+   The table headers, builder outlines, inspector fieldsets and palette
+   group titles are the same component at slightly different sizes. */
+.cza-label,
+.cza-table th,
+.cza-outline-column__label,
+.cza-advanced > summary,
+.cza-fieldset__title,
+.cza-palette-group__title,
+.cza-var.is-modified .cza-var__label::after,
+.cza-box-model__cell span {
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--cza-muted);
 }
 
 /* PNLCS 1.40 adds an opt-in dark staff theme: the admin layout sets
@@ -46,11 +74,23 @@ html[data-app="admin"][data-theme="dark"] .cza {
     color-scheme: dark;
 }
 /* --cza-primary-deep is the link/accent ink in dark mode, so the filled
-   button keeps a darker hover surface of its own. */
+   button keeps a darker hover surface of its own. The filled active tab
+   and group chip use the same darker surface so white text keeps a
+   readable contrast on the dark staff theme. */
 html[data-app="admin"][data-theme="dark"] .cza .cza-btn:hover {
     background: #2a64a0;
     border-color: #2a64a0;
     color: #fff;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-vars__groups button.is-active {
+    background: #2a64a0;
+    border-color: #2a64a0;
+}
+/* The header tabs are soft-tinted pills now: in dark mode the tint stays
+   but the label needs the lighter accent for contrast. */
+html[data-app="admin"][data-theme="dark"] .cza .cza-tabs a.is-active {
+    color: #8ab4e8;
+    background: color-mix(in srgb, #8ab4e8 16%, transparent);
 }
 html[data-app="admin"][data-theme="dark"] .cza .cza-btn--danger {
     background: #1e293b;
@@ -85,57 +125,142 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 
 .cza *, .cza *::before, .cza *::after { box-sizing: border-box; }
 
-/* Header */
+/* Header: one compact sticky bar, exactly --cza-header-h tall. The core
+   admin stylesheet styles h1 with a much larger line-height, which used to
+   inflate the bar; every line here is height-pinned so mark, title, tabs
+   and pill share one vertical center. Sticky at the viewport top with a
+   blurred surface so content reads as passing under it; the bars that were
+   sticky before align to --cza-header-h. */
 .cza-header {
+    position: sticky;
+    top: 0;
+    z-index: 40;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 18px;
+    gap: var(--cza-space-2) var(--cza-space-4);
+    height: var(--cza-header-h);
+    min-height: var(--cza-header-h);
+    margin-bottom: var(--cza-space-3);
+    padding: 0 var(--cza-space-3);
+    background: color-mix(in srgb, var(--cza-surface) 88%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--cza-line);
     flex-wrap: wrap;
 }
-.cza-brand { display: flex; align-items: center; gap: 12px; }
+.cza-header__status { order: 3; margin-inline-start: auto; display: flex; align-items: center; }
+.cza-brand { display: flex; align-items: center; gap: var(--cza-space-2); min-width: 0; }
 .cza-brand__mark {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--cza-radius-sm);
     display: grid;
     place-items: center;
     background: var(--cza-primary);
     color: #fff;
     font-weight: 800;
-    font-size: 17px;
+    font-size: 14px;
+    flex: 0 0 auto;
 }
-.cza-brand__title { font-size: 19px; font-weight: 700; color: var(--cza-heading); margin: 0; letter-spacing: -.02em; }
-.cza-brand__sub { font-size: 12px; color: var(--cza-muted); }
+.cza-brand__mark svg { width: 17px; height: 17px; }
+.cza .cza-brand__title {
+    /* Core's `.contentarea h1` rule (22px, padded, bordered) reaches in
+       here; this element is not a page title, so it resets to the exact
+       56px-row sizing instead. The two-class selector outranks
+       `.contentarea h1` without needing !important. */
+    all: unset;
+    display: flex;
+    align-items: baseline;
+    gap: var(--cza-space-2);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1.2;
+    font-weight: 700;
+    color: var(--cza-heading);
+    letter-spacing: -.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+/* The screen name stays (it labels the screen before the tabs wrap below);
+   the version reads as a tiny mono chip instead of inline prose. */
+.cza-brand__sub { font-size: 11px; font-weight: 600; color: var(--cza-muted); white-space: nowrap; }
+.cza-version {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--cza-muted);
+    background: color-mix(in srgb, var(--cza-muted) 10%, transparent);
+    border-radius: 999px;
+    padding: 2px 7px;
+    line-height: 1.2;
+}
 
-/* Tabs */
-.cza-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--cza-line); margin-bottom: 20px; flex-wrap: wrap; }
+/* Tabs: light text tabs on the header surface — no bordered track. The
+   active tab is a soft brand-tinted pill that stays readable in light and
+   dark; aria-current stays in the markup. Narrow containers wrap the strip
+   to a second scrollable row. */
+.cza-tabs {
+    order: 2;
+    display: flex;
+    gap: 2px;
+    align-items: center;
+}
 .cza-tabs a {
-    padding: 9px 16px;
-    border-bottom: 2px solid transparent;
+    padding: 5px 11px;
+    border-radius: 999px;
     color: var(--cza-muted);
     text-decoration: none;
     font-weight: 600;
-    font-size: 13.5px;
-    transition: color .12s ease;
+    font-size: 13px;
+    line-height: 1.2;
+    white-space: nowrap;
+    transition: color .12s ease, background-color .12s ease;
 }
-.cza-tabs a:hover { color: var(--cza-primary-deep); }
-.cza-tabs a.is-active { color: var(--cza-primary-deep); border-bottom-color: var(--cza-primary); }
+.cza-tabs a:hover { color: var(--cza-heading); background: color-mix(in srgb, var(--cza-muted) 8%, transparent); }
+.cza-tabs a.is-active {
+    color: var(--cza-primary-deep);
+    background: color-mix(in srgb, var(--cza-primary) 14%, transparent);
+}
+.cza-tabs a:focus-visible { outline: 2px solid var(--cza-primary-deep); outline-offset: 1px; }
+.cza-header { container-type: inline-size; }
+@container (max-width: 1099px) {
+    .cza-header .cza-tabs { order: 4; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; }
+}
+@container (max-width: 620px) {
+    .cza-tabs a { padding: 4px 8px; font-size: 12px; }
+    .cza-brand__title { font-size: 14px; }
+    .cza-version { display: none; }
+    .cza-header__status { margin-inline-start: 0; }
+}
 
 /* Grid and cards */
 .cza-grid { display: grid; gap: 16px; }
+/* Grid children may always shrink below their min-content width; otherwise a
+   wide control (file inputs, long selects) in one column stretches the whole
+   track and overflows narrow viewports. */
+.cza-grid > * { min-width: 0; }
 .cza-grid--style { grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); align-items: start; }
-@media (max-width: 1100px) { .cza-grid--style { grid-template-columns: 1fr; } }
+/* The stage stretches to the row height so the sticky preview can travel
+   while the (taller) left panel scrolls under the shell header. */
+.cza-grid--style > .cza-style__stage { align-self: stretch; }
+@media (max-width: 1100px) {
+    .cza-grid--style { grid-template-columns: 1fr; }
+    /* Stacked: the preview flows with the page again at its natural height. */
+    .cza-preview { position: static; height: auto; min-height: 0; }
+    .cza-preview__frame { min-height: 620px; }
+}
 .cza-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cza-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-@media (max-width: 900px) { .cza-grid--2, .cza-grid--4 { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .cza-grid--2, .cza-grid--4 { grid-template-columns: minmax(0, 1fr); } }
 
 .cza-card {
     background: var(--cza-card);
     border: 1px solid var(--cza-line);
     border-radius: var(--cza-radius);
     box-shadow: var(--cza-shadow);
+    min-width: 0;
 }
 .cza-card__head {
     display: flex;
@@ -164,6 +289,11 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     font-size: 13px;
     font-family: inherit;
 }
+/* Single-line controls share the one height token (textareas excluded). */
+.cza input[type="text"], .cza input[type="number"], .cza input[type="password"], .cza select {
+    height: var(--cza-control-h);
+    padding-block: 0;
+}
 .cza input:focus, .cza select:focus, .cza textarea:focus {
     outline: none;
     border-color: var(--cza-primary);
@@ -182,7 +312,8 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza input[type="range"] { accent-color: var(--cza-primary); width: 100%; }
 .cza input[type="checkbox"] { accent-color: var(--cza-primary); }
 
-.cza-row { display: flex; align-items: center; gap: 8px; }
+.cza-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cza-row > * { min-width: 0; max-width: 100%; }
 .cza-color-row { display: flex; align-items: center; gap: 6px; }
 .cza-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--cza-ink); cursor: pointer; }
 
@@ -190,7 +321,8 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 9px 16px;
+    height: var(--cza-control-h);
+    padding: 0 16px;
     background: var(--cza-primary);
     color: #fff;
     border: 1px solid var(--cza-primary);
@@ -205,7 +337,7 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-btn--ghost:hover { color: var(--cza-primary-deep); border-color: var(--cza-primary); background: var(--cza-card); }
 .cza-btn--danger { background: #fff; color: #DC2626; border-color: #f3c2c2; }
 .cza-btn--danger:hover { background: #DC2626; color: #fff; border-color: #DC2626; }
-.cza-btn--sm { padding: 6px 11px; font-size: 12px; }
+.cza-btn--sm { height: calc(var(--cza-control-h) - 6px); padding: 0 11px; font-size: 12px; }
 
 /* Pills and notes */
 .cza-pill {
@@ -220,22 +352,13 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 }
 .cza-pill--ok { background: color-mix(in srgb, #16A34A 14%, transparent); color: #15803d; }
 .cza-pill--warn { background: color-mix(in srgb, #D97706 16%, transparent); color: #b45309; }
+/* Author display beats the UA [hidden] rule — re-hide explicitly (the
+   unsaved-changes pill uses this). */
+.cza-pill[hidden] { display: none; }
 .cza-note { font-size: 12px; color: var(--cza-muted); }
 
-/* Preset cards */
-.cza-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.cza-preset {
-    border: 1px solid var(--cza-line);
-    border-radius: var(--cza-radius-sm);
-    padding: 9px 10px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    cursor: pointer;
-    background: var(--cza-card);
-}
-.cza-preset:hover { border-color: var(--cza-primary); }
-.cza-preset input { accent-color: var(--cza-primary); }
+/* Preset option innards: name and brand chips (the grid that used to lay
+   these out as cards became the .cza-picker dropdown below). */
 .cza-preset__chips { display: flex; gap: 3px; margin-left: auto; }
 .cza-preset__chip { width: 13px; height: 13px; border-radius: 4px; border: 1px solid rgba(0,0,0,.08); }
 .cza-preset__name { font-weight: 600; font-size: 12.5px; color: var(--cza-heading); }
@@ -275,9 +398,8 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     content: "modified";
     margin-left: 6px;
     font-size: 9.5px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: .04em;
+    /* Shares the .cza-label component (uppercase, letter-spaced, muted) at
+       the top of the file; this tag keeps its own accent colour. */
     color: var(--cza-primary);
 }
 .cza-var__reset {
@@ -292,52 +414,17 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-var.is-modified .cza-var__reset { display: inline; }
 .cza-var__reset:hover { color: var(--cza-danger); }
 
-/* Builder toolbar: one compact strip. Labels are inline prefixes and every
-   control shares a 36px baseline. The three groups are atomic wrap units —
-   flex-wrap moves whole groups to the next row, so a label can never strand
-   away from its control and no control ever stretches to fill a row. The
-   bar pins to the viewport while the page scrolls (Save stays reachable);
-   builder.js toggles is-stuck, which adds the pinned shadow. */
-.cza-toolbar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px 12px;
-    background: var(--cza-card);
-    border: 1px solid var(--cza-line);
-    border-radius: var(--cza-radius);
-    margin-bottom: 16px;
-    position: sticky;
-    top: 0;
-    z-index: 50;
-}
-.cza-toolbar.is-stuck { box-shadow: var(--cza-shadow); }
-.cza-toolbar__group { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
-.cza-toolbar__group + .cza-toolbar__group { border-left: 1px solid var(--cza-line); padding-left: 10px; }
-.cza-toolbar__field { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.cza-toolbar__label { font-size: 11.5px; font-weight: 600; color: var(--cza-muted); white-space: nowrap; }
-.cza-toolbar select { width: auto; min-width: 88px; height: 36px; padding: 4px 24px 4px 8px; font-size: 12.5px; }
-.cza-toolbar .cza-check { min-height: 36px; }
-/* Segmented and button controls match the 36px select height. */
-.cza-toolbar .cza-seg button,
-.cza-toolbar .cza-btn { height: 36px; padding-top: 0; padding-bottom: 0; }
-.cza-toolbar select:hover { border-color: var(--cza-primary); }
-.cza-toolbar select:disabled { opacity: .55; cursor: not-allowed; background: var(--cza-surface); }
-.cza-toolbar .cza-check:hover { color: var(--cza-primary-deep); }
-/* Topbar selection dims the whole Side / Sidebar-mode fields, labels included. */
-.cza-toolbar__field[data-cz-sidebar-only="disabled"] { opacity: .55; }
-.cza-toolbar__field[data-cz-sidebar-only="disabled"] .cza-toolbar__label { color: var(--cza-muted); }
+/* The style screen's layout toolbar became the left panel's Layout
+   accordion section; only the shared spacer rule survives here because the
+   Website builder bar still uses it to push its actions right. */
 .cza-toolbar__spacer { flex: 1 1 auto; }
-/* The actions grow to fill the row and right-align their content, so they
-   sit flush right whether they share the field row or wrap to their own. */
-.cza-toolbar__actions { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; justify-content: flex-end; }
 .cza-seg { display: inline-flex; border: 1px solid var(--cza-line); border-radius: var(--cza-radius-sm); overflow: hidden; }
 .cza-seg button {
     border: 0;
     background: var(--cza-card);
     color: var(--cza-muted);
-    padding: 7px 12px;
+    height: var(--cza-control-h);
+    padding: 0 12px;
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
@@ -348,14 +435,13 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-seg button:hover { color: var(--cza-primary-deep); background: var(--cza-surface); }
 .cza-seg button.is-active { background: var(--cza-primary); color: #fff; }
 .cza-seg button.is-active:hover { color: #fff; background: var(--cza-primary); }
-
-/* Narrow screens: groups stay atomic; the bar stacks them and fields may
-   wrap inside a group, still as intact label+control pairs. */
-@media (max-width: 720px) {
-    .cza-toolbar { gap: 8px; }
-    .cza-toolbar__group { flex-wrap: wrap; }
-    .cza-toolbar select { min-width: 0; }
-}
+/* Fields that only affect the sidebar shell (Side, Sidebar mode — and the
+   same for the guest overrides) dim while Topbar navigation is selected. */
+.cza [data-cz-sidebar-only="disabled"],
+.cza [data-cz-guest-sidebar-only="disabled"] { opacity: .55; }
+.cza [data-cz-sidebar-only="disabled"] .cza-field > label,
+.cza [data-cz-guest-sidebar-only="disabled"] .cza-field > label { color: var(--cza-muted); }
+select:disabled, .cza select:disabled { opacity: .55; cursor: not-allowed; background: var(--cza-surface); }
 
 /* Keyboard focus: inputs keep their soft :focus ring; buttons, segmented
    controls, selects and checkboxes get a clear :focus-visible indicator. */
@@ -380,8 +466,22 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     border: 0;
 }
 
-/* Preview frame */
-.cza-preview { border: 1px solid var(--cza-line); border-radius: var(--cza-radius); overflow: hidden; background: var(--cza-surface); }
+/* Preview frame: the pane fills the remaining viewport height and pins
+   under the sticky shell header while the left panel scrolls, so the
+   preview (and its toolbar with Save/Reset) never leaves reach. */
+.cza-preview {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: var(--cza-header-h);
+    height: calc(100vh - var(--cza-header-h) - var(--cza-space-4));
+    min-height: 480px;
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius);
+    overflow: hidden;
+    background: var(--cza-surface);
+}
+.cza-preview.is-stuck { box-shadow: var(--cza-shadow); }
 .cza-preview__bar {
     display: flex;
     align-items: center;
@@ -390,6 +490,7 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     border-bottom: 1px solid var(--cza-line);
     background: var(--cza-card);
     flex-wrap: wrap;
+    flex: 0 0 auto;
 }
 .cza-preview__url {
     flex: 1 1 auto;
@@ -399,9 +500,10 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 80px;
 }
-.cza-preview__frame { background: var(--cza-surface); }
-.cza-preview__frame iframe { width: 100%; border: 0; display: block; background: var(--cza-surface); min-height: 620px; }
+.cza-preview__frame { flex: 1 1 auto; min-height: 0; background: var(--cza-surface); }
+.cza-preview__frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--cza-surface); min-height: 620px; }
 .cza-preview--mobile .cza-preview__frame iframe { width: 390px; margin: 0 auto; }
 .cza-preview__pages { display: flex; gap: 4px; flex-wrap: wrap; }
 .cza-preview__pages button {
@@ -415,6 +517,25 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     cursor: pointer;
 }
 .cza-preview__pages button.is-active { color: var(--cza-primary-deep); border-color: var(--cza-primary); background: var(--cza-primary-soft); }
+.cza-preview__actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+/* The unsaved-changes pill and the config menu share the action cluster;
+   the menu body drops below the bar like the other Studio menus. */
+.cza-menu__body--config { min-width: 250px; padding: 10px; gap: 8px; }
+.cza-menu__body--config input[type="file"] {
+    font-size: 12px;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+.cza-menu__link {
+    all: unset;
+    cursor: pointer;
+    padding: 8px 10px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    color: var(--cza-ink);
+}
+.cza-menu__link:hover { background: var(--cza-primary-soft); color: var(--cza-primary-deep); }
+.cza-menu__hint { font-size: 11px; color: var(--cza-muted); padding: 0 2px; }
 
 /* Tables */
 .cza-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -422,9 +543,6 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     text-align: left;
     padding: 9px 12px;
     font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: .05em;
-    color: var(--cza-muted);
     border-bottom: 1px solid var(--cza-line);
     background: color-mix(in srgb, var(--cza-surface) 60%, var(--cza-card));
 }
@@ -495,10 +613,6 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 }
 .cza-outline-column__label {
     font-size: 11px;
-    font-weight: 700;
-    color: var(--cza-muted);
-    text-transform: uppercase;
-    letter-spacing: .04em;
     margin-bottom: 6px;
 }
 .cza-outline-widget {
@@ -593,7 +707,8 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     padding: 8px 10px; margin-bottom: 12px;
     background: var(--cza-card); border: 1px solid var(--cza-line);
     border-radius: var(--cza-radius); box-shadow: var(--cza-shadow);
-    position: sticky; top: 0; z-index: 50;
+    /* Pins right under the sticky shell header. */
+    position: sticky; top: var(--cza-header-h); z-index: 40;
 }
 .cza-builder-bar__title { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
 .cza-builder-bar__scheme button { white-space: nowrap; }
@@ -639,8 +754,7 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-palette-group { margin-bottom: 12px; }
 .cza-palette-group:last-child { margin-bottom: 0; }
 .cza-palette-group__title {
-    margin: 0 0 6px; font-size: 10.5px; font-weight: 800; letter-spacing: .08em;
-    text-transform: uppercase; color: var(--cza-muted);
+    margin: 0 0 6px; font-size: 10.5px;
 }
 .cza-widget-palette { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .cza-palette__item {
@@ -669,7 +783,10 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-palette__item:active { cursor: grabbing; }
 .cza-palette__item i { font-size: 15px; color: var(--cza-primary); }
 
-.cza-section-presets { display: flex; flex-direction: column; gap: 8px; }
+/* Compact two-column tile grid: both the Sections and the Templates lists
+   wrap, so selecting a preset never needs a full-panel scroll. The long
+   descriptions moved onto the buttons' title tooltips (website.blade.php). */
+.cza-section-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: start; }
 .cza-section-preset {
     all: unset; cursor: pointer; display: grid; grid-template-columns: 26px 1fr; gap: 2px 10px;
     padding: 10px 12px; border-radius: var(--cza-radius-sm);
@@ -713,8 +830,7 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 
 .cza-advanced { margin-top: 14px; border-top: 1px solid var(--cza-line); padding-top: 10px; }
 .cza-advanced > summary {
-    cursor: pointer; list-style: none; font-size: 12px; font-weight: 800;
-    text-transform: uppercase; letter-spacing: .07em; color: var(--cza-muted);
+    cursor: pointer; list-style: none; font-size: 12px;
     display: flex; align-items: center; gap: 6px;
 }
 .cza-advanced > summary::-webkit-details-marker { display: none; }
@@ -722,13 +838,13 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-advanced[open] > summary::before { content: '−'; }
 .cza-advanced__body { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; }
 .cza-fieldset { border: 1px solid var(--cza-line); border-radius: var(--cza-radius-sm); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
-.cza-fieldset__title { margin: 0; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; color: var(--cza-muted); }
+.cza-fieldset__title { margin: 0; font-size: 11px; }
 .cza-color-line { display: flex; align-items: center; gap: 6px; }
 .cza-color-line input[type="color"] { flex: 0 0 auto; }
 .cza-color-line input[type="text"] { flex: 1 1 auto; min-width: 0; }
 .cza-box-model { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 .cza-box-model__cell { display: flex; flex-direction: column; gap: 2px; }
-.cza-box-model__cell span { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--cza-muted); }
+.cza-box-model__cell span { font-size: 9.5px; }
 .cza-box-model__cell input { width: 100%; padding: 5px 6px; font-size: 12px; }
 .cza-item-card { border: 1px solid var(--cza-line); border-radius: var(--cza-radius-sm); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 
@@ -760,7 +876,7 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 .cza-seo-field { display: grid; gap: 5px; color: var(--cza-muted); font-size: 12px; font-weight: 600; }
 .cza-seo-field input, .cza-seo-field textarea { width: 100%; box-sizing: border-box; }
 .cza-section-preset--template i { color: var(--cza-primary); }
-.cza-template-item { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.cza-template-item { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; }
 .cza-template-item > .cza-section-preset { width: 100%; box-sizing: border-box; }
 .cza-template-append { margin-left: 36px; }
 
@@ -887,3 +1003,408 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
     padding: 1px;
 }
 .cza-paypick__item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ------------------------------------------------------------------
+   Style screen additions: the compact preset dropdown, the variable
+   editor toolbar (scheme tabs + row filter) and their narrow-screen
+   behaviour. Everything here is scoped to the Style screen's classes
+   and speaks only in --cza-* tokens, so the 1.40 dark staff scope
+   keeps working without new dark overrides. */
+
+/* Style screen cards stack; the spacing lives here instead of inline
+   margins in the view. */
+.cza-grid--style .cza-card + .cza-card { margin-top: var(--cza-space-4); }
+
+/* The Style screen is its own container so its sticky bars can align to
+   the shell header at every width (the header grows a second row on
+   narrow containers). */
+.cza-style { container-type: inline-size; }
+
+/* ── Style screen: the left panel's accordion sections ───────────────────
+   One <details open> component: Quick, Brand colours, Fonts, Shape,
+   Layout and Background stack as collapsible cards, all inside the single
+   native form so a no-JavaScript submit still carries every field. */
+.cza-acc { display: flex; flex-direction: column; gap: var(--cza-space-2); }
+.cza-acc__section {
+    background: var(--cza-card);
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius);
+    box-shadow: var(--cza-shadow);
+}
+.cza-acc__summary {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2);
+    padding: 10px var(--cza-space-3);
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--cza-heading);
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+.cza-acc__summary::-webkit-details-marker { display: none; }
+.cza-acc__summary::after { content: "+"; margin-left: auto; color: var(--cza-muted); }
+.cza-acc__section[open] > .cza-acc__summary::after { content: "−"; }
+.cza-acc__summary:hover { color: var(--cza-primary-deep); }
+.cza-acc__summary:focus-visible { outline: 2px solid var(--cza-primary); outline-offset: 2px; }
+.cza-acc__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-3);
+    padding: var(--cza-space-3) var(--cza-space-3) var(--cza-space-4);
+    border-top: 1px solid var(--cza-line);
+}
+/* Sub-sections inside a body (the guest layout overrides). */
+.cza-subsection { display: flex; flex-direction: column; gap: var(--cza-space-2); }
+.cza-subsection__head { display: flex; align-items: baseline; gap: var(--cza-space-2); }
+.cza-subsection__hint { font-size: 11.5px; color: var(--cza-muted); margin: 0; }
+
+/* Derived tint/shade scale under each brand colour: five display-only
+   swatches with their step labels (server-computed, no POST keys). */
+.cza-scale { display: flex; gap: var(--cza-space-1); }
+.cza-scale__step {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.cza-scale__step b { display: block; height: 14px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .08); }
+.cza-scale__step i {
+    font-style: normal;
+    font-size: 9.5px;
+    color: var(--cza-muted);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Radius chips: the sample strip previewing the scale the base value
+   derives (xs–lg), rendered as server-computed sample shapes. */
+.cza-radius-scale { display: flex; gap: var(--cza-space-2); }
+.cza-radius-scale__chip {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    align-items: center;
+    font-size: 9.5px;
+    color: var(--cza-muted);
+}
+.cza-radius-scale__chip b {
+    width: 100%;
+    height: 22px;
+    background: var(--cza-primary-soft);
+    border: 1px solid var(--cza-primary);
+    border-radius: var(--cza-radius-preview, 6px);
+}
+
+/* Shadow generator: four slider/picker rows that live-derive the preview
+   shadow through the token engine. */
+.cza-shadow-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 44px; align-items: center; gap: var(--cza-space-2); }
+.cza-shadow-row__label { font-size: 12px; color: var(--cza-ink); }
+.cza-shadow-row output { font-size: 11px; color: var(--cza-muted); text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ── Variables card: group chips with counts ─────────────────────────────
+   A chip row under the scheme/search bar narrows the list to one token
+   group; buttons (not links) so keyboard and aria-pressed work. */
+.cza-vars__groups {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cza-space-1);
+    padding: var(--cza-space-2) var(--cza-space-3);
+    border-bottom: 1px solid var(--cza-line);
+    background: var(--cza-surface);
+}
+.cza-vars__groups button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--cza-line);
+    background: var(--cza-card);
+    color: var(--cza-muted);
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.cza-vars__groups button small { font-weight: 600; opacity: .75; font-family: ui-monospace, monospace; }
+.cza-vars__groups button:hover { border-color: var(--cza-primary); color: var(--cza-primary-deep); }
+.cza-vars__groups button.is-active { background: var(--cza-primary); border-color: var(--cza-primary); color: #fff; }
+.cza-vars__groups button:focus-visible { outline: 2px solid var(--cza-primary); outline-offset: 2px; }
+
+/* Preset dropdown: a <details> disclosure. Closed it is one control-height
+   row naming the active preset with its three brand swatches; open, the
+   option list floats over the card. The radios inside are the real,
+   natively keyboard-walkable controls — the summary needs no role
+   beyond the aria-expanded builder.js maintains. */
+.cza-picker { position: relative; }
+.cza-picker__toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: var(--cza-control-h);
+    padding: 6px 10px;
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    background: var(--cza-card);
+    cursor: pointer;
+    list-style: none;
+}
+.cza-picker__toggle::-webkit-details-marker { display: none; }
+.cza-picker__toggle:hover { border-color: var(--cza-primary); }
+.cza-picker__toggle:focus-visible { outline: 2px solid var(--cza-primary); outline-offset: 2px; }
+.cza-picker[open] > .cza-picker__toggle { border-color: var(--cza-primary); }
+.cza-picker__value {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--cza-heading);
+}
+.cza-picker__swatches { display: flex; gap: 3px; flex: 0 0 auto; }
+.cza-picker__caret {
+    flex: 0 0 auto;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid var(--cza-muted);
+    transition: transform .12s ease;
+}
+.cza-picker[open] .cza-picker__caret { transform: rotate(180deg); }
+.cza-picker__list {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 60;
+    max-height: 264px;
+    overflow-y: auto;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    background: var(--cza-card);
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    box-shadow: var(--cza-shadow);
+}
+.cza-picker__option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 12.5px;
+}
+.cza-picker__option:hover { background: var(--cza-surface); }
+.cza-picker__option input { accent-color: var(--cza-primary); margin: 0; }
+.cza-picker__option input:focus-visible { outline: 2px solid var(--cza-primary); outline-offset: 1px; }
+.cza-picker__option.is-selected .cza-preset__name,
+.cza-picker__option input:checked ~ .cza-preset__name { color: var(--cza-primary-deep); }
+/* The chips keep the shared .cza-preset__chip look inside the dropdown. */
+.cza-picker .cza-preset__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cza-picker .cza-preset__chips { display: flex; gap: 3px; margin-left: 0; flex: 0 0 auto; }
+
+/* Variable editor toolbar: scheme tabs and the row filter share one bar
+   pinned to the top of the flush card body. Whole units wrap: the tabs
+   keep together, the filter stretches, the count never breaks mid-word. */
+.cza-vars__bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--cza-line);
+    background: var(--cza-surface);
+    border-radius: var(--cza-radius) var(--cza-radius) 0 0;
+}
+.cza-vars__search {
+    flex: 1 1 150px;
+    min-width: 0;
+    height: var(--cza-control-h);
+    padding: 4px 10px;
+    font-size: 12.5px;
+    background: var(--cza-card);
+}
+.cza-vars__count { flex: 0 0 auto; font-size: 11.5px; color: var(--cza-muted); white-space: nowrap; }
+.cza-vars__empty { padding: 12px; font-size: 12px; color: var(--cza-muted); margin: 0; }
+/* Author display values beat the UA [hidden] rule — re-hide explicitly. */
+.cza-var[hidden], .cza-vars > details[hidden], .cza-vars__empty[hidden] { display: none; }
+/* The per-group token count sits at the row end; the +/− affordance
+   follows it instead of owning the free space. */
+.cza-vars > details > summary .cza-vars__group-count {
+    margin-left: auto;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--cza-muted);
+    font-family: ui-monospace, monospace;
+}
+.cza-vars > details > summary::after { margin-left: 0; }
+
+/* Narrow screens: variable rows stack (label above its inputs), the
+   filter takes the whole bar row, and the mobile preview frame never
+   overflows a phone-width viewport. */
+@media (max-width: 720px) {
+    .cza-var { flex-wrap: wrap; }
+    .cza-var__label { flex: 1 1 100%; }
+    .cza-var input[type="text"] { flex: 1 1 auto; min-width: 0; }
+    .cza-vars__search { flex: 1 1 100%; }
+}
+@media (max-width: 430px) {
+    .cza-preview--mobile .cza-preview__frame iframe { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .cza-picker__caret { transition: none; }
+}
+
+/* ------------------------------------------------------------------
+   Website sidebar additions: grouped illustrated section presets and
+   templates with schematic previews. The SVG is generated by
+   BuilderLibrary from the same document inserted into the page, so a
+   preview never drifts from the content. Colours come from --cza-* so
+   both the light admin and the 1.40 dark staff theme repaint these
+   previews without separate rules. */
+
+.cza-preset-group { margin-bottom: 16px; }
+.cza-preset-group:last-child { margin-bottom: 0; }
+.cza-preset-group > .cza-palette-group__title { margin-bottom: 8px; }
+
+.cza-section-preset {
+    all: unset;
+    box-sizing: border-box;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    padding: 6px;
+    border-radius: var(--cza-radius-sm);
+    background: var(--cza-card);
+    border: 1px solid var(--cza-line);
+    transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease;
+}
+.cza-section-preset:hover {
+    border-color: var(--cza-primary);
+    box-shadow: 0 6px 18px rgba(10, 12, 14, .12);
+    transform: translateY(-2px);
+}
+.cza-section-preset:focus-visible {
+    outline: 2px solid var(--cza-primary);
+    outline-offset: 2px;
+    border-color: var(--cza-primary);
+    box-shadow: 0 6px 18px rgba(10, 12, 14, .12);
+    transform: translateY(-2px);
+}
+.cza-section-preset:active { transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) {
+    .cza-section-preset:hover,
+    .cza-section-preset:focus-visible { transform: none; }
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset:hover,
+html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset:focus-visible {
+    box-shadow: 0 8px 22px rgba(0, 0, 0, .45);
+    border-color: #8ab4e8;
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset:focus-visible {
+    outline-color: #8ab4e8;
+}
+.cza-section-preset__preview {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    border: 1px solid var(--cza-line);
+    border-radius: 5px;
+    background: var(--cza-surface);
+    line-height: 0;
+    transition: border-color .14s ease;
+}
+.cza-section-preset:hover .cza-section-preset__preview,
+.cza-section-preset:focus-visible .cza-section-preset__preview { border-color: color-mix(in srgb, var(--cza-primary) 45%, var(--cza-line)); }
+.cza-section-preset__preview .czl-pv { display: block; width: 100%; height: auto; }
+.cza-section-preset__meta {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    min-width: 0;
+}
+.cza-section-preset__meta i {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    font-size: 12px;
+    color: var(--cza-primary);
+}
+html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset__meta i { color: #8ab4e8; }
+.cza-section-preset__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cza-section-preset__name {
+    display: block; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+    font-size: 11.5px; font-weight: 700; color: var(--cza-ink);
+}
+/* The description lives on the button's title tooltip in the compact grid. */
+.cza-section-preset__desc { display: none; }
+.cza-template-item > .cza-section-preset { width: 100%; }
+.cza-template-append { align-self: stretch; margin: 0; padding: 4px 6px; font-size: 10.5px; line-height: 1.3; }
+
+/* Schematic SVG preview palette (BuilderLibrary previewSection /
+   previewDocument): shapes only, no text or external assets. */
+.czl-pv-canvas { fill: var(--cza-surface); }
+.czl-pv-band { fill: var(--cza-card); }
+.czl-pv-band--plain { fill: color-mix(in srgb, var(--cza-card) 82%, var(--cza-surface)); }
+.czl-pv-band--tinted { fill: color-mix(in srgb, var(--cza-primary) 10%, var(--cza-surface)); }
+.czl-pv-band--primary { fill: color-mix(in srgb, var(--cza-primary) 68%, var(--cza-card)); }
+.czl-pv-band--dark { fill: #0f172a; }
+.czl-pv-card { fill: var(--cza-card); stroke: var(--cza-line); stroke-width: .45; }
+.czl-pv-art { fill: color-mix(in srgb, var(--cza-primary) 9%, var(--cza-card)); stroke: var(--cza-line); stroke-width: .45; }
+.czl-pv-ink { fill: var(--cza-ink); }
+.czl-pv-muted { fill: var(--cza-muted); }
+.czl-pv-accent { fill: var(--cza-primary); }
+.czl-pv-line { fill: none; stroke: var(--cza-muted); stroke-width: 1; }
+.czl-pv-pill { fill: color-mix(in srgb, var(--cza-primary) 12%, var(--cza-card)); }
+
+/* Variable editor: the scheme tabs + filter bar stay pinned at the top of
+   the variable list while its rows scroll, so the active scheme and search
+   never scroll out of reach. It pins under the sticky shell header. */
+.cza-vars-card .cza-vars__bar {
+    position: sticky;
+    top: var(--cza-header-h);
+    z-index: 6;
+    border-radius: var(--cza-radius) var(--cza-radius) 0 0;
+}
+.cza-vars-card .cza-vars {
+    max-height: min(56vh, 560px);
+    overflow-y: auto;
+    padding: 8px 10px 10px;
+    scroll-padding-top: 56px;
+}
+.cza-vars-card .cza-vars > details { flex: 0 0 auto; }
+.cza-vars-card .cza-vars__empty { padding: 14px 12px; }
+.cza-vars-card .cza-vars > details > summary { position: sticky; top: 0; z-index: 2; background: var(--cza-card); border-radius: var(--cza-radius-sm) var(--cza-radius-sm) 0 0; }
+.cza-vars-card .cza-vars > details[open] > summary { border-bottom: 1px solid var(--cza-line); }
+
+@media (prefers-reduced-motion: reduce) {
+    .cza-section-preset { transition: none; }
+    .cza-builder-panel { scroll-behavior: auto; }
+}
+
+/* On narrow containers the shell header grows a second row (the tab strip
+   becomes its own scrollable row), so the Style screen's pinned bars align
+   below that row instead of --cza-header-h alone. The extra 46px matches
+   the tab row's height; .cza-style is the container that reports the
+   actual width the header wraps in. */
+@container (max-width: 1099px) {
+    .cza-style .cza-preview {
+        top: calc(var(--cza-header-h) + 46px);
+        height: calc(100vh - var(--cza-header-h) - 62px);
+    }
+    .cza-style .cza-vars-card .cza-vars__bar { top: calc(var(--cza-header-h) + 46px); }
+}

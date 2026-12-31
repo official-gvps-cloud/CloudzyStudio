@@ -1,14 +1,14 @@
 # Cloudzy Studio (PNLCS addon)
 
-The admin half of the **Cloudzy** theme for [PNLCS](https://pnlcs.com): a Style Builder that generates the whole design from brand inputs, a homepage builder, brand identity fields and a style library — modeled on the workflow of [Lagom's Style Builder](https://lagom.rsstudio.net/style-builder/).
+The admin half of the **Cloudzy** theme for [PNLCS](https://pnlcs.com). Build a palette, design the homepage, manage public pages, edit email templates and save reusable styles.
 
-Version 1.0.3 · Author GVPS · Runs inside PNLCS 1.37+ (reviewed on 1.38.0 and 1.40.0) · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
+Version 1.1.0 · Author GVPS · Runs inside PNLCS 1.37+ (reviewed on 1.38.0 and 1.40.0) · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
 
 ## Requirements
 
 - PNLCS 1.38.x–1.40.x (1.40.0 reviewed; 1.37.x also supported)
 - The **Cloudzy** theme for the live preview (editing works without it; the panel tells you when the theme is inactive)
-- No database tables: everything lives in PNLCS's `addon_settings` table
+- No additional database tables. Studio uses `addon_settings` alongside the existing PNLCS settings and email templates.
 
 ## Install
 
@@ -17,6 +17,10 @@ Version 1.0.3 · Author GVPS · Runs inside PNLCS 1.37+ (reviewed on 1.38.0 and 
 3. Activate the addon on **Configuration → Add-ons**, then open **Cloudzy Studio** (`/admin/cloudzy`).
 
 ## Screens
+
+- **Pages** (`/admin/cloudzy/pages`) — edit About (`/about`), SSL (`/ssl`), the mail setup guide (`/guides/mail-setup`) and every legal document (`/legal/<slug>`) independently. Import PNLCS default seeds the editor with the shipped page content as an unsaved draft. Preview a draft before publishing. Each override replaces the page content, so include any instructions visitors still need. Restore the PNLCS default to return to the original translations and dynamic content, including the guide's installation-specific mail hostnames. History is separate for each page.
+- **Email templates** (`/admin/cloudzy/emails`) — choose a language and an existing PNLCS template. Edit the body as visual blocks (heading, paragraph, button, divider) or as the plain-text markdown source (`## Heading`, blank line = paragraph, `[Label](https://url)` = button, `---` = divider); both views edit the same textarea. Preview with sample merge fields before saving. Changes affect the same records as the PNLCS email editor. A changed body enables custom wording. Every save that changes the subject or body keeps the wording it replaced in the template's History for one-click restore. Reset returns to the built-in body and retains the edited text. Keep merge fields appropriate to the selected message; PNLCS falls back to its original body if a field cannot be resolved. Preview never sends mail.
+- **Style controls** — open the preset dropdown to compare color swatches. Filter variables by label or token name; the light/dark controls switch both the editor and its preview.
 
 - **Style** — the builder. Toolbar: Sidebar/Topbar navigation, side, Sidebar mode (Full/Rail/Collapsed/Dual), density, condensed rhythm, footer and boxed content; the sidebar stays sticky. Quick panel: style preset + brand colours + fonts + radius base + shadow feel, plus a theme-wide background style (Default, None, Contour/Swirl, Aurora, Mesh, Orbs, Grid, Glow, Noise) stored separately from the 56 tokens. Variables panel: per-token exceptions per scheme with "modified" badges and per-token reset. Dark-mode toggle for the client area. Preview: real client pages (dashboard, services, invoice, store, sign-in) with desktop/mobile and light/dark toggles.
 - **Website** — a live drag-and-drop canvas homepage builder (sections → columns → widgets). Drag widgets from the palette onto the canvas, reorder sections and widgets, resize columns on a 12-column grid, edit text in place, use the structure tree and inspector, undo/redo, and preview at desktop/tablet/mobile widths. The draft autosaves to a session-bound preview token; **Save homepage** publishes one JSON row in `addon_settings`. History offers revision preview and restore; deleting a revision requires confirmation, and Undo after restore returns to the previously published page as an unpublished draft. An empty/reset document falls back to PNLCS's HomepageSection loop, and the first open can seed from enabled PNLCS sections.
@@ -31,8 +35,9 @@ While the Cloudzy theme is the active theme, Cloudzy Studio **fully replaces** S
 
 ## Storage and permissions
 
-- All settings are JSON rows in core's `addon_settings` (encrypted at rest), keyed `cloudzy_studio.*`.
-- Every screen runs behind `web + admin.auth + admin.2fa + admin.permission:manage_settings` — the same guards as the admin area.
+- Studio configuration uses JSON rows in core's `addon_settings` (encrypted at rest), keyed `cloudzy_studio.*`. Native brand settings and email templates stay in PNLCS.
+- Every screen runs behind `web + admin.auth + admin.2fa + admin.permission:manage_settings`. Email templates additionally require `manage_email_templates`.
+- Back up `addon_settings` and `email_templates` before resetting Studio or moving installations. The Library export does not include native PNLCS email records.
 
 ## Security notes
 
@@ -62,8 +67,8 @@ Support/Takeover.php     single "Cloudzy owns Appearance" route/hash map
 Support/Theme.php        the single doorway the theme reads
 Support/Head.php         prints the resolved tokens + webfont link
 Http/Middleware/*        StudioOwnsAppearance: intercepts core Appearance routes
-Http/Controllers/*       Style, Website, Brand, Theme, Library, Asset
-resources/views/admin/*  the five screens (Style, Website, Brand, Theme, Library)
+Http/Controllers/*       Studio screens and public assets
+resources/views/admin/*  Style, Website, Pages, Email templates, Brand, Theme, Library
 assets/css/admin.css     the studio skin + three-pane builder layout
 assets/css/page-canvas.css  canvas edit-mode chrome (iframe only)
 assets/js/builder.js     Style Builder behaviour
@@ -87,6 +92,16 @@ hooks.php                client/admin head/footer assets and Appearance navigati
 - PNLCS 1.40.0 compatibility: Studio follows the new dark staff theme and the stateless asset route no longer mixes session cookies into public caching; the 1.38.0 runtime keeps the same light admin and asset behaviour.
 
 ## Changelog
+
+### 1.1.0 - 2026-12-30
+
+- **Pages screen**: individual overrides for `/about`, `/ssl`, `/guides/mail-setup` and every legal document (`/legal/<slug>`, one document per language pair) with draft preview, per-page History and reversible reset; Import PNLCS default seeds the editor from the shipped page content, the shipped PNLCS page stays live until the first save, and a disabled Studio serves the core pages again.
+- **Email templates screen** (core `manage_email_templates` permission): edit the same core `email_templates` rows per language with a shared block renderer (`Support/EmailBlocks`, also used by the Cloudzy `emails/custom` view), a sandboxed, CSP-locked sample-data preview, merge-field chips, per-template History (`email_history.<templateId>` in encrypted `addon_settings`) and core's custom-flag semantics. Studio never sends mail.
+- **Illustrated builder library**: sixteen hosting and agency section presets plus two full-page starters built on the original-artwork `illustration` widget — nineteen scenes from the animated banner to the checkout and rocket artwork — with scheme-aware CSS animation, reduced-motion support and schematic wireframe previews generated from the same documents.
+- **Style Builder**: preset dropdown with brand swatches; searchable variable editor with pinned scheme tabs synced to the preview.
+- **Brand**: explicit opt-in copies the Studio logo to an empty PNLCS site logo as an independent re-encoded file; the dashboard setup checklist points its logo step at the Site logo card.
+- **Admin chrome**: a collapsed core admin sidebar no longer leaves a ghost column/gap under the top bar at any viewport width.
+- **Security hardening**: scheme-lookalike `href` values are rejected without relying on `parse_url`; section background colours are palette-validated at render; remote logo URLs must be https; the site-logo copy is staged outside `public/` before re-encoding; email previews answer `Cache-Control: no-store`; omitted `disabled`/`plaintext` flags keep their stored values.
 
 ### 1.0.3 - 2026-12-26
 

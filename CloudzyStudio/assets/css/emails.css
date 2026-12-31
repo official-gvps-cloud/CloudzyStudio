@@ -1,0 +1,660 @@
+/*
+ * Cloudzy Studio — Emails screen skin.
+ *
+ * Sits on top of admin.css (the layout loads it for every Studio tab) and
+ * only uses the shared --cza-* custom properties and spacing scale, so the
+ * 1.38 light admin and the 1.40 dark staff theme both work without a single
+ * theme override here. Every selector is scoped under .cza-mail.
+ */
+
+.cza-mail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-4);
+}
+
+.cza-mail [hidden] {
+    display: none !important;
+}
+
+.cza-mail .cza-label {
+    font-size: 10.5px;
+}
+
+/* ── page header row ────────────────────────────────────────────────── */
+
+.cza-mail__header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--cza-space-3) var(--cza-space-4);
+    flex-wrap: wrap;
+}
+
+.cza-mail__header-main {
+    flex: 1 1 360px;
+    min-width: 0;
+}
+
+.cza-mail__title {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.25;
+    font-weight: 700;
+    color: var(--cza-heading);
+    letter-spacing: -.01em;
+}
+
+.cza-mail__subtitle {
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--cza-muted);
+    max-width: 78ch;
+}
+
+.cza-mail__header-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2);
+    flex-wrap: wrap;
+}
+
+.cza-mail__lang {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2);
+}
+
+.cza-mail__lang label {
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+.cza .cza-mail__lang select {
+    width: auto;
+    min-width: 170px;
+    max-width: 240px;
+    height: var(--cza-control-h);
+    padding-block: 0;
+}
+
+/* ── two-pane layout ───────────────────────────────────────────────── */
+
+.cza-mail__grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 320px) minmax(0, 1fr);
+    gap: var(--cza-space-4);
+    align-items: start;
+}
+
+@media (max-width: 980px) {
+    .cza-mail__grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ── template list ───────────────────────────────────────────────────── */
+
+.cza-mail__list {
+    position: sticky;
+    top: calc(var(--cza-header-h) + var(--cza-space-3));
+    max-height: calc(100vh - var(--cza-header-h) - var(--cza-space-5));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+@media (max-width: 980px) {
+    .cza-mail__list {
+        position: static;
+        max-height: none;
+    }
+    .cza-mail__groups {
+        max-height: 340px;
+    }
+}
+
+.cza-mail__list-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-2);
+    padding: var(--cza-space-3);
+    border-bottom: 1px solid var(--cza-line);
+}
+
+.cza .cza-mail__list-head input[type="search"] {
+    width: 100%;
+    height: var(--cza-control-h);
+    padding: 0 10px;
+    background: var(--cza-card);
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    color: var(--cza-ink);
+    font-family: inherit;
+    font-size: 13px;
+}
+
+.cza .cza-mail__list-head input[type="search"]:focus {
+    outline: none;
+    border-color: var(--cza-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cza-primary) 16%, transparent);
+}
+
+.cza-mail__list-head .cza-mail__count {
+    font-size: 11px;
+    color: var(--cza-muted);
+}
+
+.cza-mail__groups {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: var(--cza-space-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-2);
+}
+
+.cza-mail__group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.cza-mail__group-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cza-space-2);
+    margin: 0;
+    padding: 6px 8px 3px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--cza-muted);
+}
+
+.cza-mail__group-count {
+    flex: 0 0 auto;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cza-muted) 12%, transparent);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 16px;
+}
+
+.cza-mail__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cza-space-2);
+    padding: 7px 9px;
+    border-radius: var(--cza-radius-sm);
+    text-decoration: none;
+    color: var(--cza-ink);
+    font-size: 13px;
+    line-height: 1.35;
+}
+
+.cza-mail__row:hover {
+    background: var(--cza-primary-soft);
+}
+
+.cza-mail__row.is-active {
+    background: var(--cza-primary-soft);
+    box-shadow: inset 0 0 0 1px var(--cza-primary);
+}
+
+.cza-mail__row-name {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cza-mail__badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.cza-mail__row .cza-pill {
+    font-size: 10px;
+    padding: 1px 7px;
+}
+
+/* ── editor ──────────────────────────────────────────────────────────── */
+
+.cza-mail__main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-4);
+    min-width: 0;
+}
+
+.cza-mail__editor-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-1);
+    padding: var(--cza-space-3) var(--cza-space-4);
+    border-bottom: 1px solid var(--cza-line);
+}
+
+.cza-mail__editor-title {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2);
+    flex-wrap: wrap;
+}
+
+.cza-mail__editor-title .cza-card__title {
+    font-size: 14px;
+}
+
+.cza-mail__editor-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-4);
+    padding: var(--cza-space-4);
+}
+
+/* admin.css styles text/number/password inputs but not type=email; the
+   From address field is the one email input in the editor, so match it. */
+.cza .cza-mail input[type="email"] {
+    width: 100%;
+    height: var(--cza-control-h);
+    padding: 0 10px;
+    background: var(--cza-card);
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    color: var(--cza-ink);
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.cza .cza-mail input[type="email"]:focus {
+    outline: none;
+    border-color: var(--cza-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cza-primary) 16%, transparent);
+}
+
+.cza-mail__editor-body > form[data-cz-mail-form] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-4);
+}
+
+.cza-mail__section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-3);
+}
+
+.cza-mail__section + .cza-mail__section {
+    border-top: 1px solid var(--cza-line);
+    padding-top: var(--cza-space-4);
+}
+
+.cza-mail__section-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--cza-space-2) var(--cza-space-4);
+    flex-wrap: wrap;
+}
+
+.cza-mail__body-title {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-3);
+    flex-wrap: wrap;
+}
+
+.cza-mail__mode button {
+    padding: 0 14px;
+}
+
+.cza-mail__markdown-hint {
+    margin: 0;
+    max-width: 64ch;
+    line-height: 1.5;
+}
+
+.cza-mail code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+}
+
+.cza-mail__markdown-hint code {
+    padding: 0 4px;
+    border: 1px solid var(--cza-line);
+    border-radius: 4px;
+    background: var(--cza-surface);
+    white-space: nowrap;
+}
+
+/* ── block builder ──────────────────────────────────────────────────── */
+
+.cza-mail__blocks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-2);
+}
+
+.cza-mail__blocks-empty {
+    margin: 0;
+    padding: var(--cza-space-3);
+    border: 1px dashed var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    text-align: center;
+}
+
+.cza-mail__block {
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    background: var(--cza-surface);
+    overflow: hidden;
+}
+
+.cza-mail__block-head {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2);
+    padding: 5px 6px 5px 10px;
+    border-bottom: 1px solid var(--cza-line);
+    background: var(--cza-card);
+    flex-wrap: wrap;
+}
+
+.cza-mail__block-type {
+    font-size: 10.5px;
+}
+
+.cza-mail__block-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+
+.cza .cza-mail__block-btn {
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid var(--cza-line);
+    border-radius: 5px;
+    background: var(--cza-card);
+    color: var(--cza-muted);
+    cursor: pointer;
+}
+
+.cza .cza-mail__block-btn:hover:not(:disabled) {
+    color: var(--cza-primary-deep);
+    border-color: var(--cza-primary);
+}
+
+.cza .cza-mail__block-btn:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
+
+.cza-mail__block-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px;
+}
+
+.cza-mail__block textarea {
+    resize: vertical;
+    min-height: 64px;
+}
+
+.cza-mail__block-note {
+    margin: 0;
+}
+
+.cza-mail__url-hint {
+    color: #b45309;
+}
+
+.cza-mail__block-add {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+/* ── source textarea ───────────────────────────────────────────────── */
+
+.cza-mail__source textarea {
+    min-height: 220px;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+}
+
+/* ── merge-field chips ─────────────────────────────────────────────── */
+
+.cza-mail__chips-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cza-mail__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 128px;
+    overflow-y: auto;
+    padding: 2px;
+}
+
+.cza-mail__chip {
+    font: inherit;
+    font-size: 11.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--cza-surface);
+    color: var(--cza-ink);
+    border: 1px solid var(--cza-line);
+    border-radius: 999px;
+    padding: 3px 9px;
+    cursor: pointer;
+}
+
+.cza-mail__chip:hover {
+    border-color: var(--cza-primary);
+    color: var(--cza-primary-deep);
+}
+
+.cza-mail__chips .cza-mail__chip:focus-visible,
+.cza-mail__block-btn:focus-visible,
+.cza-mail__list-head input[type="search"]:focus-visible,
+.cza-mail__lang select:focus-visible {
+    outline: 2px solid var(--cza-primary);
+    outline-offset: 1px;
+}
+
+.cza-mail__unresolved {
+    display: block;
+    padding: 7px 10px;
+    border: 1px solid color-mix(in srgb, #D97706 35%, transparent);
+    border-radius: var(--cza-radius-sm);
+    background: color-mix(in srgb, #D97706 10%, var(--cza-card));
+    color: #92400e;
+}
+
+html[data-app="admin"][data-theme="dark"] .cza .cza-mail__unresolved {
+    color: #ecc56b;
+}
+
+/* ── toggles and actions ───────────────────────────────────────────── */
+
+.cza-mail__toggles {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cza-space-2);
+}
+
+.cza-mail__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2);
+    flex-wrap: wrap;
+    padding-top: var(--cza-space-3);
+    border-top: 1px solid var(--cza-line);
+}
+
+.cza-mail__actions-gap {
+    flex: 1 1 auto;
+}
+
+.cza-mail__actions .cza-mail__count {
+    min-width: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--cza-line);
+    border-radius: 999px;
+    background: var(--cza-surface);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+    color: var(--cza-muted);
+}
+
+.cza-mail__reset {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: var(--cza-space-3);
+    padding-top: var(--cza-space-3);
+    border-top: 1px dashed var(--cza-line);
+}
+
+/* ── preview frame ───────────────────────────────────────────────────── */
+
+.cza-mail__frame {
+    display: block;
+    width: 100%;
+    height: 560px;
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    background: #fff;
+}
+
+/* ── history popover ───────────────────────────────────────────────── */
+
+.cza-mail__history {
+    position: fixed;
+    inset: 0;
+    z-index: 300;
+    display: grid;
+    place-items: center;
+    padding: var(--cza-space-5);
+    background: rgba(15, 23, 42, .45);
+}
+
+.cza-mail__history-panel {
+    width: min(620px, 100%);
+    max-height: min(80vh, 640px);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: var(--cza-space-4) 18px;
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius);
+    background: var(--cza-card);
+    box-shadow: 0 24px 60px rgba(15, 23, 42, .3);
+    overflow: hidden;
+}
+
+.cza-mail__history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.cza-mail__history-status {
+    margin: 0;
+    padding: 7px 10px;
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    background: var(--cza-surface);
+}
+
+.cza-mail__history-status.is-error {
+    border-color: color-mix(in srgb, #DC2626 35%, transparent);
+    background: color-mix(in srgb, #DC2626 8%, var(--cza-card));
+    color: #b91c1c;
+}
+
+.cza-mail__history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.cza-mail__history-empty {
+    margin: 0;
+    padding: var(--cza-space-2);
+}
+
+.cza-mail__history-row {
+    display: flex;
+    align-items: center;
+    gap: var(--cza-space-2) var(--cza-space-3);
+    padding: 9px 10px;
+    border: 1px solid var(--cza-line);
+    border-radius: var(--cza-radius-sm);
+    background: var(--cza-surface);
+}
+
+.cza-mail__history-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.cza-mail__history-subject {
+    font-size: 12.5px;
+    color: var(--cza-heading);
+    overflow-wrap: anywhere;
+}
+
+.cza-mail__history-time {
+    font-size: 11px;
+    color: var(--cza-muted);
+}
+
+.cza-mail__history-excerpt {
+    font-size: 11.5px;
+    color: var(--cza-muted);
+    overflow-wrap: anywhere;
+}
+
+.cza-mail__history-row .cza-btn {
+    flex: 0 0 auto;
+}
+
+/* ── empty state ─────────────────────────────────────────────────────── */
+
+.cza-mail__empty {
+    text-align: center;
+    padding: 44px 20px;
+    color: var(--cza-muted);
+}

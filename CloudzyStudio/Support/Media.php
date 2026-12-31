@@ -35,7 +35,35 @@ final class Media
      */
     public static function prepareUpload(UploadedFile $file): string
     {
-        $path = $file->getPathname();
+        return self::preparePath($file->getPathname());
+    }
+
+    /**
+     * Detect and re-encode an existing raster file in place. Used by the
+     * Studio brand-logo copy so the site logo gets its own sanitised file.
+     */
+    public static function preparePath(string $path): string
+    {
+        [$type, $extension] = self::inspect($path);
+        self::reencode($path, $type, $extension);
+
+        return $extension;
+    }
+
+    /**
+     * Content-detected extension for a raster path without touching the file.
+     * Throws for non-raster bytes or out-of-bounds dimensions.
+     */
+    public static function rasterExtension(string $path): string
+    {
+        return self::inspect($path)[1];
+    }
+
+    /**
+     * @return array{0: int, 1: string}
+     */
+    private static function inspect(string $path): array
+    {
         $info = is_file($path) ? @getimagesize($path) : false;
         $type = is_array($info) ? (int) ($info[2] ?? 0) : 0;
         $extension = match ($type) {
@@ -50,9 +78,7 @@ final class Media
             throw new \RuntimeException('Image dimensions exceed the allowed 4096 pixel limit.');
         }
 
-        self::reencode($path, $type, $extension);
-
-        return $extension;
+        return [$type, $extension];
     }
 
     private static function reencode(string $path, int $type, string $extension): void
