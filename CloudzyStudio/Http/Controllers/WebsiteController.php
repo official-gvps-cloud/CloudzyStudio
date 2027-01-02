@@ -92,11 +92,31 @@ class WebsiteController
     {
         $data = $request->validate([
             'document' => ['required', 'array'],
-            'document.sections' => ['nullable', 'array', 'max:40'],
+            'document.sections' => ['nullable', 'array', 'max:'.Page::MAX_SECTIONS],
+        ], [
+            'document.sections.max' => 'A homepage can contain at most '.Page::MAX_SECTIONS.' sections. Remove or combine sections before saving; your draft was not changed.',
         ]);
 
-        $document = Page::sanitize(is_array($data['document'] ?? null) ? $data['document'] : []);
-        Settings::savePage($document);
+        $rawDocument = is_array($data['document'] ?? null) ? $data['document'] : [];
+        $documentError = Page::editorValidationError($rawDocument);
+        if ($documentError !== null) {
+            return $this->editorErrorResponse($request, $documentError);
+        }
+        $document = Page::sanitize($rawDocument);
+        try {
+            Settings::savePage($document);
+        } catch (\LengthException $exception) {
+            // Parity with SitePageController::save: an oversized homepage
+            // document is an actionable validation failure, not a 500.
+            $message = $exception->getMessage() !== ''
+                ? 'The homepage is too large to store: '.$exception->getMessage()
+                : 'The homepage is too large to store. Remove sections and try again.';
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json(['success' => false, 'message' => $message], 422);
+            }
+
+            return back()->with('error', $message);
+        }
 
         if ($request->expectsJson() || $request->ajax()) {
             return response()->json([
@@ -149,13 +169,21 @@ class WebsiteController
     {
         $data = $request->validate([
             'document' => ['required', 'array'],
-            'document.sections' => ['nullable', 'array', 'max:40'],
+            'document.sections' => ['nullable', 'array', 'max:'.Page::MAX_SECTIONS],
             'token' => ['nullable', 'string', 'size:24'],
+        ], [
+            'document.sections.max' => 'A homepage can contain at most '.Page::MAX_SECTIONS.' sections. Remove or combine sections before saving; your draft was not changed.',
         ]);
+
+        $document = is_array($data['document'] ?? null) ? $data['document'] : [];
+        $documentError = Page::editorValidationError($document);
+        if ($documentError !== null) {
+            return response()->json(['success' => false, 'message' => $documentError], 422);
+        }
 
         $token = Draft::save(
             is_string($data['token'] ?? null) ? $data['token'] : null,
-            is_array($data['document'] ?? null) ? $data['document'] : []
+            $document
         );
 
         return response()->json([
@@ -363,5 +391,14 @@ class WebsiteController
         Settings::deletePageRevision($id);
 
         return response()->json(['success' => true, 'items' => Settings::pageRevisions()]);
+    }
+
+    private function editorErrorResponse(Request $request, string $message)
+    {
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json(['success' => false, 'message' => $message], 422);
+        }
+
+        return back()->with('error', $message);
     }
 }

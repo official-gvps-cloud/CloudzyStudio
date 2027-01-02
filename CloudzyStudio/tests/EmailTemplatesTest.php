@@ -112,6 +112,44 @@ final class EmailTemplatesTest extends TestCase
         $this->assertStringContainsStringIgnoringCase('another customer account', EmailTemplates::sampleVars()['from_name']);
     }
 
+    public function test_the_five_core_merge_fields_core_ships_templates_use_are_catalogued(): void
+    {
+        // Core varsFor() fills these (mailboxList/serviceEndDate/expiryReason/
+        // ssl order/service product) and the shipped Mailbox Usage Warning and
+        // Service Expiry Notice templates are written with them — an operator
+        // customising those bodies must see the same chips the classic screen
+        // offers and samples that resolve in the preview.
+        $product = EmailTemplates::fieldsFor('product');
+        $this->assertArrayHasKey('mailbox_list', $product);
+        $this->assertArrayHasKey('service_end_date', $product);
+        $this->assertArrayHasKey('expiry_reason', $product);
+        $this->assertArrayHasKey('ssl_status', $product);
+        $this->assertArrayHasKey('service_product', $product);
+
+        $vars = EmailTemplates::sampleVars();
+        foreach (['mailbox_list', 'service_end_date', 'expiry_reason', 'ssl_status', 'service_product'] as $field) {
+            $this->assertArrayHasKey($field, $vars, $field.' has no sample value');
+            $this->assertNotSame('', $vars[$field], $field.' has an empty sample');
+        }
+
+        // A template written against the shipped core seed wording previews
+        // fully merged — no braces survive.
+        $template = $this->template([
+            'type' => 'product',
+            'custom' => true,
+            'subject' => 'Your service ends on {service_end_date} - {product_name}',
+            'message' => "Dear {client_name},\n\nyour service {product_name} {service_domain} ends on {service_end_date}.\n\n{expiry_reason}\n\nMailboxes almost full:\n{mailbox_list}\n\nCertificate order: {ssl_domain} ({ssl_status})\n\n{CompanyName}",
+        ]);
+        $doc = EmailTemplates::previewDocument($template);
+
+        $this->assertSame([], $doc['unresolved']);
+        $this->assertStringContainsString('Your service ends on 12 January 2027 - Pro VPS', $doc['subject']);
+        $this->assertStringContainsString('hello@example.test', $doc['body_text']);
+        $this->assertStringContainsString('awaiting configuration', $doc['body_text']);
+        $this->assertStringContainsString('renew it to keep it running', $doc['body_text']);
+        $this->assertStringContainsString('Pro VPS', $doc['body_text']);
+    }
+
     /* ── sanitisers ───────────────────────────────────────────────────── */
 
     public function test_subjects_are_single_lines_without_control_characters(): void
@@ -138,10 +176,39 @@ final class EmailTemplatesTest extends TestCase
 
     public function test_messages_are_capped(): void
     {
+        // The character cap keeps the editor sane for a body of plain ASCII;
+        // the byte cap below it is what the TEXT column enforces.
         $this->assertSame(
-            mb_substr(str_repeat('a', 99999), 0, EmailTemplates::MAX_MESSAGE),
+            str_repeat('a', EmailTemplates::MAX_MESSAGE),
             EmailTemplates::sanitizeMessage(str_repeat('a', 99999))
         );
+    }
+
+    public function test_messages_never_exceed_what_the_text_column_can_store_in_bytes(): void
+    {
+        // 20,000 four-byte characters would be 80,000 BYTES — core's TEXT
+        // column caps at 65,535. The byte budget is authoritative, and the
+        // cut lands on a character boundary, never inside a multi-byte one.
+        $emoji = "\u{1F600}"; // 4 bytes in UTF-8
+        $capped = EmailTemplates::sanitizeMessage(str_repeat($emoji, EmailTemplates::MAX_MESSAGE));
+
+        $this->assertLessThanOrEqual(EmailTemplates::MAX_MESSAGE_BYTES, strlen($capped));
+        $this->assertGreaterThan(EmailTemplates::MAX_MESSAGE_BYTES - 4, strlen($capped), 'the cap is byte-tight, not character-tight');
+        $this->assertTrue((bool) preg_match('//u', $capped), 'the truncated body is still valid UTF-8');
+
+        // Mixed content under the character cap but over the byte budget:
+        // 13,000 four-byte + 7,000 two-byte characters = 20,000 chars =
+        // 66,000 bytes, so the byte cap cuts and no character is halved.
+        $twoByte = "\u{00E9}"; // é = 2 bytes in UTF-8
+        $mixed = str_repeat($emoji, 13000).str_repeat($twoByte, 7000);
+        $this->assertSame(20000, mb_strlen($mixed));
+        $this->assertGreaterThan(EmailTemplates::MAX_MESSAGE_BYTES, strlen($mixed));
+
+        $cappedMixed = EmailTemplates::sanitizeMessage($mixed);
+        $this->assertLessThanOrEqual(EmailTemplates::MAX_MESSAGE_BYTES, strlen($cappedMixed));
+        $this->assertGreaterThan(EmailTemplates::MAX_MESSAGE_BYTES - 4, strlen($cappedMixed), 'the byte cap is tight, not loose');
+        $this->assertTrue((bool) preg_match('//u', $cappedMixed), 'the truncated body is still valid UTF-8');
+        $this->assertStringStartsWith(str_repeat($emoji, 1000), $cappedMixed, 'the head is intact');
     }
 
     public function test_copy_to_splits_on_commas_and_semicolons_and_names_the_bad_parts(): void
@@ -153,6 +220,37 @@ final class EmailTemplatesTest extends TestCase
 
         $this->assertSame('billing@example.test, archive@example.test', EmailTemplates::sanitizeCopyTo('billing@example.test;  , archive@example.test'));
         $this->assertSame('', EmailTemplates::sanitizeCopyTo('  ,, ; '));
+    }
+
+    public function test_separator_only_copy_to_is_empty_list_not_an_error(): void
+    {
+        // Core's EmailList rule skips empty parts and accepts delimiter-only
+        // input; the controller must treat a parsed-but-empty list the same
+        // way (field simply cleared), and reserve "too long" for lists that
+        // still hold an address whose joined form does not fit.
+        foreach ([',', ';', ' ,; ', ',,,', ''] as $raw) {
+            $parsed = EmailTemplates::parseCopyTo($raw);
+            $this->assertSame([], $parsed['invalid'], 'separator-only input has no invalid parts: '.$raw);
+            $this->assertSame([], $parsed['valid'], 'separator-only input has no valid parts: '.$raw);
+            $this->assertSame('', EmailTemplates::sanitizeCopyTo($raw));
+        }
+
+        // The "too long" state needs at least one valid address.
+        $overlong = str_repeat('a@b.test, ', 30).'c@d.test';
+        $this->assertSame([], EmailTemplates::parseCopyTo($overlong)['invalid']);
+        $this->assertNotSame('', EmailTemplates::parseCopyTo($overlong)['valid']);
+        $this->assertSame('', EmailTemplates::sanitizeCopyTo($overlong));
+    }
+
+    public function test_the_controller_reserves_too_long_for_lists_with_addresses(): void
+    {
+        $controller = (string) file_get_contents(dirname(__DIR__).'/Http/Controllers/EmailTemplatesController.php');
+
+        $this->assertStringContainsString(
+            "\$copyTo === '' && EmailTemplates::parseCopyTo(\$rawCopyTo)['valid'] !== []",
+            $controller,
+            'the too-long error only applies when a valid address remains'
+        );
     }
 
     public function test_a_short_copy_to_list_is_normalised(): void
@@ -192,7 +290,6 @@ final class EmailTemplatesTest extends TestCase
         $controller = (string) file_get_contents(dirname(__DIR__).'/Http/Controllers/EmailTemplatesController.php');
 
         $this->assertStringContainsString('sanitizeCopyTo(', $controller);
-        $this->assertStringContainsString("\$rawCopyTo !== '' && \$copyTo === ''", $controller);
         $this->assertStringContainsString(
             "'The copy-to list is too long: every address must fit in '.EmailTemplates::MAX_COPY_TO.' characters.'",
             $controller
@@ -517,6 +614,57 @@ final class EmailTemplatesTest extends TestCase
         $this->assertSame('Support tickets', $doc['type_label']);
     }
 
+    public function test_a_draft_preview_honours_the_unsaved_type_and_toggles(): void
+    {
+        $template = $this->template([
+            'type' => 'invoice',
+            'disabled' => false,
+            'plaintext' => false,
+            'custom' => true,
+            'message' => "Hello\n\n[Open client area]({client_area_url})",
+        ]);
+
+        // The editor posts the whole form: the unsaved type and toggles must
+        // be what the preview shows, not the saved row.
+        $doc = EmailTemplates::previewDocument($template, [
+            'subject' => (string) $template->subject,
+            'message' => (string) $template->message,
+            'type' => 'support',
+            'disabled' => '1',
+            'plaintext' => '1',
+        ]);
+        $this->assertSame('support', $doc['type']);
+        $this->assertSame('Support tickets', $doc['type_label']);
+        $this->assertTrue($doc['disabled']);
+        $this->assertTrue($doc['plaintext']);
+
+        // Unchecked checkboxes post "0": the toggles stay off, no warning
+        // pills, and the draft still previews as the block HTML it sends.
+        $off = EmailTemplates::previewDocument($template, [
+            'type' => 'invoice',
+            'disabled' => '0',
+            'plaintext' => '0',
+        ]);
+        $this->assertFalse($off['disabled']);
+        $this->assertFalse($off['plaintext']);
+        $this->assertStringContainsString('<a ', $off['body_html']);
+
+        // Omitted keys keep the saved values (initial page load preview).
+        $saved = EmailTemplates::previewDocument($template, ['subject' => 'x']);
+        $this->assertSame('invoice', $saved['type']);
+        $this->assertFalse($saved['disabled']);
+        $this->assertFalse($saved['plaintext']);
+
+        // A plaintext custom body previews as TEXT: the flag the preview
+        // document carries is what the preview view keys on (it prints
+        // body_text, because core clears the HTML part when a template is
+        // marked plaintext). body_html stays the reference render.
+        $plain = EmailTemplates::previewDocument($template, ['plaintext' => '1']);
+        $this->assertTrue($plain['plaintext'], 'the unsaved toggle reaches the document');
+        $this->assertStringContainsString('[Open client area]', $plain['body_text']);
+        $this->assertStringContainsString('<a ', $plain['body_html'], 'body_html stays the HTML reference render');
+    }
+
     public function test_preview_document_honours_the_install_branding(): void
     {
         $doc = EmailTemplates::previewDocument(
@@ -532,9 +680,53 @@ final class EmailTemplatesTest extends TestCase
 
     public function test_a_stored_type_the_catalogue_does_not_know_still_previews(): void
     {
+        // The preview must not claim the template became a general one: the
+        // stored type survives, labelled as-is, until the admin changes it.
         $doc = EmailTemplates::previewDocument($this->template(['type' => 'ancient']));
 
-        $this->assertSame('general', $doc['type']);
-        $this->assertSame('General', $doc['type_label']);
+        $this->assertSame('ancient', $doc['type']);
+        $this->assertSame('Ancient', $doc['type_label']);
+
+        // A draft that picks a known type in the form applies that pick.
+        $changed = EmailTemplates::previewDocument($this->template(['type' => 'ancient']), ['type' => 'invoice']);
+        $this->assertSame('invoice', $changed['type']);
+        $this->assertSame('Billing & invoices', $changed['type_label']);
+
+        // A draft echoing the sanitised fallback the select would post keeps
+        // the stored unknown type — the state a save would store.
+        $kept = EmailTemplates::previewDocument($this->template(['type' => 'ancient']), ['type' => 'general']);
+        $this->assertSame('ancient', $kept['type']);
+    }
+
+    public function test_resolve_type_keeps_unknown_stored_types_and_applies_explicit_picks(): void
+    {
+        // A save that did not intend to change the type never destroys it.
+        $this->assertSame('ancient', EmailTemplates::resolveType(null, 'ancient'));
+        $this->assertSame('ancient', EmailTemplates::resolveType('', 'ancient'));
+        $this->assertSame('ancient', EmailTemplates::resolveType('general', 'ancient'), 'the select posts the sanitised fallback');
+        $this->assertSame('ancient', EmailTemplates::resolveType('mystery', 'ancient'), 'a hand-crafted unknown value keeps the stored one');
+
+        // An explicit known pick applies — the way an unknown type is retired.
+        $this->assertSame('invoice', EmailTemplates::resolveType('invoice', 'ancient'));
+
+        // Known stored types behave as before: the select only offers known
+        // types, so a posted KNOWN value is always an explicit pick that
+        // wins — that is how an admin changes a type at all.
+        $this->assertSame('invoice', EmailTemplates::resolveType('invoice', 'invoice'));
+        $this->assertSame('general', EmailTemplates::resolveType('general', 'invoice'), 'an explicit pick of a known type wins');
+        $this->assertSame('invoice', EmailTemplates::resolveType(null, 'invoice'));
+        $this->assertSame('general', EmailTemplates::resolveType('general', ''));
+        $this->assertSame('general', EmailTemplates::resolveType(null, '   '));
+    }
+
+    public function test_the_controller_surfaces_history_failures_instead_of_silently_dropping_them(): void
+    {
+        $controller = (string) file_get_contents(dirname(__DIR__).'/Http/Controllers/EmailTemplatesController.php');
+
+        $this->assertStringContainsString('could NOT be stored in History', $controller, 'a failed snapshot is reported, never swallowed');
+        $this->assertStringContainsString('report($exception)', $controller, 'the failure is logged');
+        $this->assertSame(3, substr_count($controller, 'report($exception)'), 'save, restore snapshot and restore write all report');
+        $this->assertStringContainsString('EmailHistory::forget(', $controller, 'a failed restore rolls its snapshot back by id');
+        $this->assertStringContainsString('the template is unchanged', $controller, 'the admin is told the template was not changed');
     }
 }

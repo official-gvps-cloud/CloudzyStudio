@@ -44,6 +44,10 @@ final class Page
     /** Grid width of a section's columns. */
     public const GRID_COLUMNS = 12;
 
+    /** Editor/storage bounds shared with the Website and Pages screens. */
+    public const MAX_SECTIONS = 40;
+    public const MAX_WIDGETS_PER_COLUMN = 20;
+
     /**
      * Every widget type the document may contain. Derived from the registry
      * so a new widget is declared once, in Widgets.php.
@@ -130,7 +134,7 @@ final class Page
         $sectionsIn = is_array($raw['sections'] ?? null) ? $raw['sections'] : [];
         $sections = [];
         foreach (array_values($sectionsIn) as $index => $section) {
-            if (! is_array($section) || count($sections) >= 40) {
+            if (! is_array($section) || count($sections) >= self::MAX_SECTIONS) {
                 continue;
             }
             $clean = self::sanitizeSection($section, $index);
@@ -140,6 +144,75 @@ final class Page
         }
 
         return ['schema' => self::SCHEMA, 'sections' => $sections];
+    }
+
+    /**
+     * Reject editor writes that the compatibility sanitiser would otherwise
+     * truncate. This is deliberately separate from sanitize(): old stored
+     * rows continue to use the same repair/drop behaviour when they are read.
+     *
+     * @param  array<string, mixed>  $raw
+     */
+    public static function editorValidationError(array $raw): ?string
+    {
+        $sectionsIn = $raw['sections'] ?? [];
+        if ($sectionsIn === null) {
+            return null;
+        }
+        if (! is_array($sectionsIn)) {
+            return 'The page sections could not be read. Reload the editor before saving; your draft was not changed.';
+        }
+        if (count($sectionsIn) > self::MAX_SECTIONS) {
+            return 'A page can contain at most '.self::MAX_SECTIONS.' sections. Remove or combine sections before saving; your draft was not changed.';
+        }
+
+        foreach (array_values($sectionsIn) as $sectionIndex => $section) {
+            $sectionNumber = $sectionIndex + 1;
+            if (! is_array($section)) {
+                return 'Section '.$sectionNumber.' is invalid and would be dropped. Reload the editor or remove it before saving; your draft was not changed.';
+            }
+
+            $layout = in_array($section['layout'] ?? '', self::LAYOUTS, true)
+                ? (string) $section['layout']
+                : 'full';
+            $columnCount = self::LAYOUT_COLUMNS[$layout];
+            $columnsIn = $section['columns'] ?? [];
+            if ($columnsIn === null) {
+                $columnsIn = [];
+            }
+            if (! is_array($columnsIn) || ! array_is_list($columnsIn)) {
+                return 'Section '.$sectionNumber.' has an invalid column list. Reload the editor before saving; your draft was not changed.';
+            }
+
+            foreach ($columnsIn as $columnIndex => $column) {
+                $columnNumber = $columnIndex + 1;
+                if (! is_array($column)) {
+                    return 'Section '.$sectionNumber.', column '.$columnNumber.' is invalid and would be dropped. Reload the editor before saving; your draft was not changed.';
+                }
+
+                $widgetsIn = $column['widgets'] ?? [];
+                if ($widgetsIn === null) {
+                    $widgetsIn = [];
+                }
+                if (! is_array($widgetsIn)) {
+                    return 'Section '.$sectionNumber.', column '.$columnNumber.' has invalid widget data. Reload the editor before saving; your draft was not changed.';
+                }
+                if (count($widgetsIn) > self::MAX_WIDGETS_PER_COLUMN) {
+                    return 'Section '.$sectionNumber.', column '.$columnNumber.' has '.count($widgetsIn).' widgets. A column can hold at most '.self::MAX_WIDGETS_PER_COLUMN.'; move or remove widgets before saving. Your draft was not changed.';
+                }
+                foreach ($widgetsIn as $widget) {
+                    if (! is_array($widget)) {
+                        return 'Section '.$sectionNumber.', column '.$columnNumber.' contains invalid widget data that would be dropped. Reload the editor before saving; your draft was not changed.';
+                    }
+                }
+
+                if ($columnIndex >= $columnCount && $widgetsIn !== []) {
+                    return 'Section '.$sectionNumber.' has widgets in overflow column '.$columnNumber.' for its '.$columnCount.'-column layout. Move those widgets into visible columns or change the layout before saving; your draft was not changed.';
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -309,7 +382,7 @@ final class Page
             $widgetsIn = is_array($col['widgets'] ?? null) ? $col['widgets'] : [];
             $widgets = [];
             foreach (array_values($widgetsIn) as $wIndex => $widget) {
-                if (! is_array($widget) || count($widgets) >= 20) {
+                if (! is_array($widget) || count($widgets) >= self::MAX_WIDGETS_PER_COLUMN) {
                     continue;
                 }
                 $clean = self::sanitizeWidget($widget, $id.'-c'.$i.'-w'.$wIndex);

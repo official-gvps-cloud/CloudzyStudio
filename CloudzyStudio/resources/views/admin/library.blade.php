@@ -240,11 +240,11 @@
             <div class="cza-card__head">
                 <div>
                     <h2 class="cza-card__title">Reset</h2>
-                    <p class="cza-card__hint">Deletes every Cloudzy Studio setting, including saved styles, saved pages and History revisions. The theme falls back to its shipped defaults; export anything you need before resetting.</p>
+                    <p class="cza-card__hint">Deletes every Cloudzy Studio setting: style, saved styles, layout, branding, per-page SEO, the homepage document and its History revisions, saved pages and sections, published site pages (about, SSL, the mail guide and legal overrides) with their per-page History, and email template History. Everything above is recoverable from a full export (Library → Download export) taken before the reset; uploaded images in public/branding/cloudzy are not deleted but are not part of the export either.</p>
                 </div>
             </div>
             <div class="cza-card__body">
-                <form method="POST" action="{{ route('cloudzy.admin.library.reset') }}" data-cz-confirm="Type RESET into the field to confirm. This deletes ALL Cloudzy Studio settings.">
+                <form method="POST" action="{{ route('cloudzy.admin.library.reset') }}" data-cz-confirm="Type RESET into the field to confirm. This deletes ALL Cloudzy Studio settings — styles, layout, branding, SEO, homepage, saved libraries, published site pages and all History. Restore from an export afterwards if needed.">
                     @csrf
                     <div class="cza-row">
                         <input type="text" name="confirm" placeholder="Type RESET" required style="width:160px;">

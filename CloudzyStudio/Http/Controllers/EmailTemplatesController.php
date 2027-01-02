@@ -109,12 +109,13 @@ class EmailTemplatesController
 
         $subject = EmailTemplates::sanitizeSubject((string) ($validated['subject'] ?? ''));
         $message = EmailTemplates::sanitizeMessage((string) ($validated['message'] ?? ''));
-        $copyTo = EmailTemplates::sanitizeCopyTo((string) ($validated['copy_to'] ?? ''));
+        $rawCopyTo = (string) ($validated['copy_to'] ?? '');
+        $copyTo = EmailTemplates::sanitizeCopyTo($rawCopyTo);
 
         // Copy-to uses core's EmailList semantics: commas or semicolons,
         // every non-empty part must be an address. The engine says WHICH
         // part failed so the error can name it.
-        $invalid = EmailTemplates::parseCopyTo((string) ($validated['copy_to'] ?? ''))['invalid'];
+        $invalid = EmailTemplates::parseCopyTo($rawCopyTo)['invalid'];
         if ($invalid !== []) {
             return back()->withInput()->withErrors([
                 'copy_to' => __('validation.email', ['attribute' => 'copy to']).' ('.implode(', ', $invalid).')',
@@ -123,9 +124,11 @@ class EmailTemplatesController
 
         // A list that parses but whose joined form does not fit in the
         // column: sanitizeCopyTo() refuses to cut inside an address and
-        // returns '' instead of truncating to a different address.
-        $rawCopyTo = (string) ($validated['copy_to'] ?? '');
-        if ($rawCopyTo !== '' && $copyTo === '') {
+        // returns '' instead of truncating to a different address. Only a
+        // list that still holds an address is "too long" — separator-only
+        // input (",", ";", spaces) parses to nothing and simply clears the
+        // field, exactly what core's EmailList rule accepts.
+        if ($copyTo === '' && EmailTemplates::parseCopyTo($rawCopyTo)['valid'] !== []) {
             return back()->withInput()->withErrors([
                 'copy_to' => 'The copy-to list is too long: every address must fit in '.EmailTemplates::MAX_COPY_TO.' characters.',
             ]);
@@ -141,10 +144,11 @@ class EmailTemplatesController
         $update = [
             'subject' => $subject,
             'message' => $message,
-            'type' => EmailTemplates::sanitizeType(
-                $validated['type'] ?? null,
-                EmailTemplates::sanitizeType($template->type)
-            ),
+            // resolveType() keeps a stored type the catalogue does not know
+            // unless the admin explicitly picked a different one — the type
+            // select only offers known types, so a save that did not touch it
+            // must never silently rewrite the stored value to 'general'.
+            'type' => EmailTemplates::resolveType($validated['type'] ?? null, (string) $template->type),
             'from_name' => EmailTemplates::sanitizeFromName((string) ($validated['from_name'] ?? '')),
             'from_email' => EmailTemplates::sanitizeFromEmail((string) ($validated['from_email'] ?? '')),
             'copy_to' => $copyTo,
@@ -163,18 +167,24 @@ class EmailTemplatesController
 
         // Remember the wording this save replaced, but only when the subject
         // or body really changed — a toggle-only save has nothing to undo.
-        // History is a convenience: a storage hiccup must never block a save.
+        // History is a convenience: a storage hiccup must never block a save,
+        // but it is never silent either — the admin is told the last change
+        // could not be recorded so they can copy the wording before moving on.
+        $historyNote = '';
         if ($subject !== $previousSubject || $message !== $previousMessage) {
             try {
                 EmailHistory::push((int) $template->id, $previousSubject, $previousMessage);
-            } catch (\Throwable) {
-                // The template itself was saved; the snapshot is best effort.
+            } catch (\Throwable $exception) {
+                report($exception);
+                $historyNote = ' The previous wording could NOT be stored in History'
+                    .' — copy it somewhere safe before your next change.';
             }
         }
 
         return back()
             ->with('success', '"'.$template->name.'" saved. '
-                .($update['custom'] ? 'Your wording now replaces the built-in design.' : 'The built-in design is still sent.'));
+                .($update['custom'] ? 'Your wording now replaces the built-in design.' : 'The built-in design is still sent.')
+                .$historyNote);
     }
 
     /**
@@ -206,6 +216,12 @@ class EmailTemplatesController
      * custom flag is decided by EmailTemplates::bodyChanged(), exactly like
      * save(). The wording being replaced is snapshotted first, so a restore
      * is itself reversible.
+     *
+     * Failure handling mirrors the corrected SitePages pattern: a snapshot
+     * that could not be stored is reported to the admin, never silently
+     * dropped; a template write that fails AFTER the new snapshot landed
+     * rolls that snapshot back by id (only the one this action created — a
+     * pre-existing snapshot is never deleted).
      */
     public function restoreHistory(Request $request, EmailTemplate $template, string $id)
     {
@@ -225,28 +241,72 @@ class EmailTemplatesController
         $previousSubject = (string) $template->subject;
         $previousMessage = (string) $template->message;
 
-        $template->update([
-            'subject' => $subject,
-            'message' => $message,
-            'custom' => EmailTemplates::bodyChanged($template, $message),
-        ]);
-
+        $newSnapshotId = null;
+        $historyNote = '';
         if ($subject !== $previousSubject || $message !== $previousMessage) {
             try {
-                EmailHistory::push((int) $template->id, $previousSubject, $previousMessage);
-            } catch (\Throwable) {
-                // Restored; the outgoing snapshot is best effort.
+                $newSnapshotId = self::pushSnapshot((int) $template->id, $previousSubject, $previousMessage);
+            } catch (\Throwable $exception) {
+                report($exception);
+                $historyNote = ' The wording being replaced could NOT be stored in History'
+                    .' — restoring again after the next change cannot bring it back.';
             }
+        }
+
+        try {
+            $template->update([
+                'subject' => $subject,
+                'message' => $message,
+                'custom' => EmailTemplates::bodyChanged($template, $message),
+            ]);
+        } catch (\Throwable $exception) {
+            // Roll the snapshot this restore created back by id so a failed
+            // restore leaves the history exactly as it was.
+            if ($newSnapshotId !== null) {
+                try {
+                    EmailHistory::forget((int) $template->id, $newSnapshotId);
+                } catch (\Throwable) {
+                    // The history read itself failed; report the primary error only.
+                }
+            }
+            report($exception);
+
+            return $this->historyResponse(
+                $request,
+                false,
+                'The snapshot could not be restored — the template is unchanged.',
+                500
+            );
         }
 
         return $this->historyResponse(
             $request,
             true,
             '"'.$template->name.'" restored to a saved snapshot. '
-                .($template->custom ? 'Your wording now replaces the built-in design.' : 'The built-in design is still sent.'),
+                .($template->custom ? 'Your wording now replaces the built-in design.' : 'The built-in design is still sent.')
+                .$historyNote,
             200,
             ['items' => EmailHistory::summaries((int) $template->id)]
         );
+    }
+
+    /**
+     * Push one snapshot and return its id (the rollback handle), or null
+     * when history storage answered nothing readable. Throws through on
+     * failure so the caller can warn the admin.
+     *
+     * @return string|null
+     */
+    private function pushSnapshot(int $templateId, string $subject, string $message): ?string
+    {
+        EmailHistory::push($templateId, $subject, $message);
+        foreach (EmailHistory::snapshots($templateId) as $row) {
+            if ($row['subject'] === $subject && $row['message'] === $message) {
+                return $row['id'];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -280,7 +340,10 @@ class EmailTemplatesController
     /**
      * The safe preview of the editor's UNSAVED draft. The engine runs every
      * value through the save-time sanitisers first, so the preview shows the
-     * exact text a save would store. Still no mail.
+     * exact text a save would store. The type select and the two toggles
+     * travel with the form, so the preview honours them too — the same way
+     * save() resolves the type (an unknown stored type survives a save that
+     * did not touch it). Still no mail.
      */
     public function previewDraft(Request $request, EmailTemplate $template)
     {
@@ -289,6 +352,9 @@ class EmailTemplatesController
         $validated = $request->validate([
             'subject' => ['nullable', 'string', 'max:'.EmailTemplates::MAX_SUBJECT],
             'message' => ['nullable', 'string', 'max:'.EmailTemplates::MAX_MESSAGE],
+            'type' => ['nullable', 'string', 'max:100'],
+            'disabled' => ['nullable', 'boolean'],
+            'plaintext' => ['nullable', 'boolean'],
         ]);
 
         $frame = $this->frame();
@@ -297,6 +363,9 @@ class EmailTemplatesController
             EmailTemplates::previewDocument($template, [
                 'subject' => (string) ($validated['subject'] ?? ''),
                 'message' => (string) ($validated['message'] ?? ''),
+                'type' => (string) ($validated['type'] ?? ''),
+                'disabled' => (bool) ($validated['disabled'] ?? false),
+                'plaintext' => (bool) ($validated['plaintext'] ?? false),
             ], url('/client'), $frame['company'], $frame['primary'], $this->frameStyle($frame)),
             $frame
         );

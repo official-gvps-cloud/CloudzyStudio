@@ -24,6 +24,18 @@ const themeCssSource = fs.readFileSync(path.join(repoRoot, 'themes', 'cloudzy', 
 const pageContentSource = fs.readFileSync(path.join(repoRoot, 'themes', 'cloudzy', 'views', 'client', 'layouts', 'partials', 'page-content.blade.php'), 'utf8');
 const adminCssSource = fs.readFileSync(path.join(__dirname, '..', 'assets', 'css', 'admin.css'), 'utf8');
 
+/* The runtime repo's own package.json declares "type": "module", so a plain
+   require() of this .js file returns an empty ESM namespace there (the UMD
+   helper only exports through module.exports/window). Evaluate the source
+   with a window shim instead — identical behavior in the workspace and under
+   the runtime. */
+function loadStateHelper() {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'page-builder-state.js'), 'utf8');
+    const window = {};
+    vm.runInNewContext(source, { window });
+    return window.CZPageBuilderState;
+}
+
 function classes() {
     const values = new Set();
     return {
@@ -264,7 +276,7 @@ test('preview scheme messages preserve origin/source checks in editable and revi
 });
 
 test('website preview scheme logic can be exercised without touching the page document', () => {
-    const state = require('../assets/js/page-builder-state.js');
+    const state = loadStateHelper();
     const serializeDocument = (value) => JSON.stringify(value);
     const cleanDocument = serializeDocument({ sections: [{ id: 'one' }] });
     assert.equal(cleanDocument, serializeDocument({ sections: [{ id: 'one' }] }));
@@ -367,17 +379,17 @@ test('first-run tour advances and can be skipped without repeating', () => {
         '[data-cz-tour-skip]': skip
     };
     const targets = new Map();
-    tour.querySelector = (selector) => controls[selector] || null;
+    tour.querySelector = selector => controls[selector] || null;
     const selectors = [
         '[data-cz-device-toggle]', '[data-cz-preview-toggle]', '[data-cz-panel="templates"]',
         '[data-cz-canvas-wrap]', '[data-cz-save]'
     ];
-    selectors.forEach((selector) => targets.set(selector, fakeElement()));
-    const root = { querySelector(selector) { return controls[selector] || targets.get(selector) || null; } };
+    selectors.forEach(selector => targets.set(selector, fakeElement()));
+    const root = { querySelector: selector => controls[selector] || targets.get(selector) || null };
     const store = new Map();
     const windowListeners = {};
     const returnFocus = fakeElement();
-    const document = { activeElement: returnFocus, getElementById(id) { return id === 'cza-page-builder' ? root : null; } };
+    const document = { activeElement: returnFocus, getElementById: id => id === 'cza-page-builder' ? root : null };
     const window = {
         innerWidth: 800,
         innerHeight: 600,
@@ -425,4 +437,214 @@ test('first-run tour advances and can be skipped without repeating', () => {
     assert.equal(connector.getAttribute('hidden'), '');
     assert.equal(returnFocus.focused, true);
     assert.equal(store.get('cloudzy-studio.website-tour.v1'), '1');
+});
+
+const editorStateHelpers = loadStateHelper();
+const editorSelectorMatches = (node, selector) => {
+    if (!node || !selector) { return false; }
+    if (selector[0] === '.') { return String(node.className || '').split(/\s+/).includes(selector.slice(1)); }
+    const attrMatch = selector.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+    if (attrMatch) {
+        const value = node.getAttribute(attrMatch[1]);
+        return value !== null && (attrMatch[2] === undefined || value === attrMatch[2]);
+    }
+    return node.tagName === selector.toUpperCase();
+};
+function editorNode(tag) {
+    const listeners = Object.create(null);
+    const attrs = Object.create(null);
+    const node = {
+        tagName: String(tag).toUpperCase(), attrs, children: [], className: '', classList: classes(), style: {},
+        hidden: false, disabled: false, value: '', textContent: '', parentNode: null,
+        addEventListener(name, callback) { (listeners[name] = listeners[name] || []).push(callback); },
+        fire(name, event = {}) { (listeners[name] || []).forEach(callback => callback(event)); },
+        click() { this.fire('click', {}); },
+        appendChild(child) {
+            child.parentNode = this;
+            this.children.push(child);
+            if (this.tagName === 'SELECT' && child.tagName === 'OPTION' && (child.selected || this.children.length === 1)) {
+                this.value = child.value;
+            }
+            return child;
+        },
+        removeChild(child) { this.children = this.children.filter(entry => entry !== child); child.parentNode = null; },
+        setAttribute(name, value) { attrs[name] = String(value); },
+        getAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null; },
+        hasAttribute(name) { return Object.prototype.hasOwnProperty.call(attrs, name); },
+        focus() { this.focused = true; },
+        scrollIntoView() {}
+    };
+    let html = '';
+    Object.defineProperty(node, 'innerHTML', {
+        get() { return html; },
+        set(value) {
+            html = String(value);
+            node.children = [];
+            if (html.includes('cza-section-row__slug')) {
+                const slug = editorNode('span');
+                slug.className = 'cza-section-row__slug';
+                node.appendChild(slug);
+            }
+        }
+    });
+    function descendants(parent, selector) {
+        const found = [];
+        parent.children.forEach(child => {
+            if (editorSelectorMatches(child, selector)) { found.push(child); }
+            found.push(...descendants(child, selector));
+        });
+        return found;
+    }
+    node.querySelector = selector => descendants(node, selector)[0] || null;
+    node.querySelectorAll = selector => descendants(node, selector);
+    return node;
+}
+function websiteDocument(layout, counts, widths) {
+    return {
+        schema: 1,
+        sections: [{
+            id: 'sec-1', layout, background: 'default', padding: 'lg', style: {},
+            columns: counts.map((count, columnIndex) => ({
+                width: widths ? widths[columnIndex] : 12 / counts.length,
+                style: {},
+                widgets: Array.from({ length: count }, (_, widgetIndex) => ({
+                    id: 'c' + columnIndex + 'w' + widgetIndex,
+                    type: 'text', props: { text: 'Widget ' + widgetIndex }
+                }))
+            }))
+        }]
+    };
+}
+function bootWebsiteBuilder(page) {
+    const root = editorNode('main');
+    const outline = editorNode('div');
+    const inspector = editorNode('aside');
+    const inspectorTitle = editorNode('h2');
+    const inspectorHint = editorNode('p');
+    const inspectorFields = editorNode('div');
+    const inspectorBreadcrumb = editorNode('nav');
+    const status = editorNode('span');
+    const statusPill = editorNode('span');
+    const toast = editorNode('div');
+    const error = editorNode('div');
+    const frame = editorNode('iframe');
+    frame.contentWindow = { postMessage() {} };
+    const undo = editorNode('button');
+    const redo = editorNode('button');
+    const palette = editorNode('button');
+    palette.setAttribute('data-cz-add-widget', 'text');
+    const controls = {
+        '[data-cz-outline]': outline,
+        '[data-cz-inspector]': inspector,
+        '[data-cz-inspector-title]': inspectorTitle,
+        '[data-cz-inspector-hint]': inspectorHint,
+        '[data-cz-inspector-fields]': inspectorFields,
+        '[data-cz-inspector-breadcrumb]': inspectorBreadcrumb,
+        '[data-cz-page-status]': status,
+        '[data-cz-status-pill]': statusPill,
+        '[data-cz-toast]': toast,
+        '[data-cz-page-error]': error,
+        '[data-cz-canvas-frame]': frame,
+        '[data-cz-undo]': undo,
+        '[data-cz-redo]': redo
+    };
+    root.setAttribute('data-loaded-library-draft', '0');
+    root.querySelector = selector => controls[selector] || null;
+    root.querySelectorAll = selector => selector === '[data-cz-add-widget]' ? [palette] : [];
+    const registry = { text: { label: 'Text', fields: [], variants: [] } };
+    const scripts = {
+        'cza-page-document': { textContent: JSON.stringify(page) },
+        'cza-published-page-document': { textContent: JSON.stringify(page) },
+        'cza-section-presets': { textContent: '{}' },
+        'cza-page-templates': { textContent: '{}' },
+        'cza-widget-registry': { textContent: JSON.stringify(registry) }
+    };
+    const windowListeners = Object.create(null);
+    const documentListeners = Object.create(null);
+    const document = {
+        body: editorNode('body'),
+        getElementById(id) { return id === 'cza-page-builder' ? root : scripts[id] || null; },
+        querySelector() { return null; },
+        createElement(tag) { return editorNode(tag); },
+        createTextNode(text) { const node = editorNode('#text'); node.textContent = String(text); return node; },
+        addEventListener(name, callback) { documentListeners[name] = callback; }
+    };
+    const window = {
+        location: { origin: 'https://website.test', href: 'https://website.test/admin/cloudzy/website' },
+        localStorage: { getItem() { return null; }, setItem() {} },
+        addEventListener(name, callback) { (windowListeners[name] = windowListeners[name] || []).push(callback); },
+        confirm() { return true; },
+        CZPageBuilderState: editorStateHelpers
+    };
+    vm.runInNewContext(pageBuilderSource, {
+        document, window,
+        setTimeout() { return 1; }, clearTimeout() {}, setInterval() { return 1; },
+        Math, JSON, Object, Array, String, Number, Date, Promise, URL
+    });
+    function dispatchCanvas(data) {
+        const event = {
+            origin: window.location.origin,
+            source: frame.contentWindow,
+            data: Object.assign({ __czCanvas: true }, data)
+        };
+        (windowListeners.message || []).forEach(listener => listener(event));
+    }
+    function counts() {
+        return outline.querySelectorAll('.cza-outline-column').map(column => column.querySelectorAll('.cza-outline-widget').length);
+    }
+    return { root, outline, inspectorFields, error, toast, palette, counts, dispatchCanvas };
+}
+
+test('Website builder allows widget 20 and rejects add or duplicate 21 without losing the draft', () => {
+    const t = bootWebsiteBuilder(websiteDocument('full', [19], [12]));
+    t.palette.fire('click');
+    assert.deepEqual(t.counts(), [20], 'adding one widget may reach the storage cap');
+
+    t.dispatchCanvas({ type: 'widget-duplicate', widgetId: 'c0w0' });
+    assert.deepEqual(t.counts(), [20], 'duplicate is rejected before changing the document');
+    assert.match(t.error.textContent, /at most 20/);
+
+    t.palette.fire('click');
+    assert.deepEqual(t.counts(), [20], 'palette add is rejected before changing the document');
+});
+
+test('Website builder refuses moving into a full column but permits same-column reordering', () => {
+    const t = bootWebsiteBuilder(websiteDocument('half', [1, 20], [6, 6]));
+    t.dispatchCanvas({
+        type: 'widget-drop',
+        from: { widgetId: 'c0w0' },
+        to: { sectionId: 'sec-1', columnId: 'sec-1-c1', index: 0 }
+    });
+    assert.deepEqual(t.counts(), [1, 20], 'a rejected cross-column move leaves both source and destination intact');
+    assert.match(t.error.textContent, /at most 20/);
+
+    t.dispatchCanvas({
+        type: 'widget-drop',
+        from: { widgetId: 'c1w0' },
+        to: { sectionId: 'sec-1', columnId: 'sec-1-c1', index: 20 }
+    });
+    assert.deepEqual(t.counts(), [1, 20], 'reordering at the cap remains allowed');
+});
+
+test('Website builder rejects a 21-widget merge and accepts a 20-widget merge', () => {
+    const over = bootWebsiteBuilder(websiteDocument('quarters', [1, 1, 9, 11], [4, 4, 2, 2]));
+    over.dispatchCanvas({ type: 'select', kind: 'section', id: 'sec-1' });
+    let layout = over.inspectorFields.querySelector('[data-field="Layout"]');
+    layout.value = 'half';
+    layout.fire('change');
+    assert.match(over.error.textContent, /would put 21 widgets in one column/);
+    assert.equal(over.inspectorFields.querySelector('[data-field="Layout"]').value, 'quarters');
+    assert.deepEqual(over.counts(), [1, 1, 9, 11], 'over-limit source columns remain available in the draft');
+
+    const atLimit = bootWebsiteBuilder(websiteDocument('quarters', [1, 1, 9, 10], [4, 4, 2, 2]));
+    atLimit.dispatchCanvas({ type: 'select', kind: 'section', id: 'sec-1' });
+    layout = atLimit.inspectorFields.querySelector('[data-field="Layout"]');
+    layout.value = 'half';
+    layout.fire('change');
+    assert.deepEqual(atLimit.counts(), [1, 20], 'a merge at exactly 20 retains every widget');
+    assert.deepEqual(
+        atLimit.outline.querySelectorAll('.cza-outline-column__label').map(node => node.textContent),
+        ['Column 1 · span 6', 'Column 2 · span 6'],
+        'a layout change recalculates the new grid spans'
+    );
 });

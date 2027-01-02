@@ -38,9 +38,9 @@
             <a class="cza-btn cza-btn--ghost cza-btn--sm" href="{{ route('cloudzy.admin.pages') }}">← All pages</a>
             <strong>{{ $entry['label'] }}</strong>
             @if($active)
-                <span class="cza-pill cza-pill--ok">Studio content live</span>
+                <span class="cza-pill cza-pill--ok" data-sp-pill data-sp-pill-active="Studio content live" data-sp-pill-inactive="PNLCS default is live">{{ 'Studio content live' }}</span>
             @else
-                <span class="cza-pill">PNLCS default is live</span>
+                <span class="cza-pill" data-sp-pill data-sp-pill-active="Studio content live" data-sp-pill-inactive="PNLCS default is live">{{ 'PNLCS default is live' }}</span>
             @endif
             <a href="{{ url($entry['path']) }}" target="_blank" rel="noopener" class="czsp-toolbar__link">{{ $entry['path'] }}</a>
         </div>
@@ -48,7 +48,7 @@
             <button type="button" class="cza-btn cza-btn--ghost cza-btn--sm" data-sp-import
                     title="Fill the editor with the shipped PNLCS content as an unsaved draft">Import PNLCS default</button>
             <button type="button" class="cza-btn cza-btn--ghost cza-btn--sm" data-sp-open-history>History</button>
-            <button type="button" class="cza-btn cza-btn--ghost cza-btn--sm" data-sp-preview>Preview</button>
+            <button type="button" class="cza-btn cza-btn--ghost cza-btn--sm" data-sp-preview @if(! $themeActive) disabled title="Activate the Cloudzy theme to preview — its page partial only exists while the theme is active" @endif>Preview</button>
             @if($active)
                 <button type="button" class="cza-btn cza-btn--danger cza-btn--sm" data-sp-reset>Restore PNLCS default</button>
             @endif

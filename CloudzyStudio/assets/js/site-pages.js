@@ -49,8 +49,18 @@
         var historyEl = root.querySelector('[data-sp-history]');
         var historyListEl = root.querySelector('[data-sp-history-list]');
         var dirty = false;
+        // In-flight save tracking, mirroring the Website builder's
+        // page-builder.js saveDocument: a disabled Save while the request is
+        // in the air, a sequence guard so a late response from an older save
+        // cannot clobber edits made meanwhile, and a serialized snapshot to
+        // compare against so edits during flight keep the editor dirty.
+        var saveInFlight = false;
+        var saveSeq = 0;
 
         var LAYOUT_COLUMNS = { full: 1, half: 2, thirds: 3, quarters: 4 };
+        var LAYOUT_SPANS = { full: [12], half: [6, 6], thirds: [4, 4, 4], quarters: [3, 3, 3, 3] };
+        var MAX_SECTIONS = 40;
+        var MAX_WIDGETS_PER_COLUMN = 20;
         var BACKGROUNDS = [['default', 'Theme default'], ['tinted', 'Tinted'], ['dark', 'Dark'], ['primary', 'Primary'], ['custom', 'Custom colour…']];
         var PADDINGS = [['none', 'None'], ['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large'], ['xl', 'Extra large']];
 
@@ -108,31 +118,86 @@
             return state.document.sections;
         }
 
+        function columnWidgets(column) {
+            return column && Array.isArray(column.widgets) ? column.widgets : [];
+        }
+
+        function mergedWidgetCount(columns, firstIndex) {
+            return columns.slice(firstIndex).reduce(function (count, column) {
+                return count + columnWidgets(column).length;
+            }, 0);
+        }
+
         function sectionColumns(section) {
             var count = LAYOUT_COLUMNS[section.layout] || 1;
+            var spans = LAYOUT_SPANS[section.layout] || [12];
             if (!Array.isArray(section.columns)) { section.columns = []; }
-            while (section.columns.length < count) { section.columns.push({ widgets: [] }); }
-            if (section.columns.length > count) {
-                // Keep widgets reachable: overflow flows into the last column
-                // before the layout re-render, nothing is silently dropped.
-                // splice(count) keeps columns[0..count-1]; splice(count - 1)
-                // used to remove the last kept column as well and then throw
-                // on last.widgets.push (last was undefined).
-                var overflow = section.columns.splice(count);
-                var last = section.columns[count - 1];
-                if (!last) {
-                    last = { widgets: [] };
-                    section.columns.push(last);
-                }
-                if (!Array.isArray(last.widgets)) { last.widgets = []; }
-                overflow.forEach(function (column) {
-                    (column.widgets || []).forEach(function (widget) { last.widgets.push(widget); });
-                });
+            while (section.columns.length < count) {
+                var nextIndex = section.columns.length;
+                section.columns.push({ width: spans[nextIndex] || 12, widgets: [] });
             }
-            section.columns.forEach(function (column) {
+            if (section.columns.length > count) {
+                var mergeCount = mergedWidgetCount(section.columns, count - 1);
+                if (mergeCount > MAX_WIDGETS_PER_COLUMN) {
+                    // Keep every column visible so an invalid imported draft is
+                    // still recoverable; never merge content that the server
+                    // would otherwise truncate to the 20-widget storage cap.
+                    showStatus('This layout would put more than ' + MAX_WIDGETS_PER_COLUMN + ' widgets in one column. Change the layout or move widgets first; your draft is still here.', 'error');
+                } else {
+                    var overflow = section.columns.splice(count);
+                    var last = section.columns[count - 1];
+                    if (!last) {
+                        last = { width: spans[count - 1] || 12, widgets: [] };
+                        section.columns.push(last);
+                    }
+                    if (!Array.isArray(last.widgets)) { last.widgets = []; }
+                    overflow.forEach(function (column) {
+                        columnWidgets(column).forEach(function (widget) { last.widgets.push(widget); });
+                    });
+                }
+            }
+            section.columns.forEach(function (column, index) {
                 if (!Array.isArray(column.widgets)) { column.widgets = []; }
+                if (column.width === undefined || column.width === null || column.width === '') {
+                    column.width = spans[index] || 1;
+                }
             });
             return section.columns;
+        }
+
+        function canAddWidgetTo(column) {
+            if (columnWidgets(column).length < MAX_WIDGETS_PER_COLUMN) { return true; }
+            showStatus('A column can contain at most ' + MAX_WIDGETS_PER_COLUMN + ' widgets. Move or remove a widget before adding another; your draft is still here.', 'error');
+            return false;
+        }
+
+        function canAddSection() {
+            if (sections().length < MAX_SECTIONS) { return true; }
+            showStatus('A page can contain at most ' + MAX_SECTIONS + ' sections. Remove a section before adding another; your draft is still here.', 'error');
+            return false;
+        }
+
+        function setSectionLayout(section, nextLayout, control) {
+            if (!Object.prototype.hasOwnProperty.call(LAYOUT_COLUMNS, nextLayout) || nextLayout === section.layout) { return; }
+            var count = LAYOUT_COLUMNS[nextLayout];
+            var columns = Array.isArray(section.columns) ? section.columns : [];
+            if (count < columns.length) {
+                var mergeCount = mergedWidgetCount(columns, count - 1);
+                if (mergeCount > MAX_WIDGETS_PER_COLUMN) {
+                    if (control) { control.value = section.layout; }
+                    showStatus('Changing this layout would put ' + mergeCount + ' widgets in one column. Move or remove widgets first; the layout and draft are unchanged.', 'error');
+                    return;
+                }
+            }
+
+            section.layout = nextLayout;
+            var normalizedColumns = sectionColumns(section);
+            var spans = LAYOUT_SPANS[nextLayout];
+            normalizedColumns.slice(0, count).forEach(function (column, index) {
+                column.width = spans[index];
+            });
+            markDirty();
+            renderAll();
         }
 
         function newSection() {
@@ -193,7 +258,7 @@
             bar.appendChild(el('span', { class: 'czsp-section-label', text: 'Section ' + (index + 1) }));
             var layout = selectControl([['full', 'Full width'], ['half', '2 columns'], ['thirds', '3 columns'], ['quarters', '4 columns']], section.layout);
             layout.setAttribute('data-sp-section-layout', '');
-            layout.addEventListener('change', function () { markDirty(); section.layout = layout.value; renderAll(); });
+            layout.addEventListener('change', function () { setSectionLayout(section, layout.value, layout); });
             bar.appendChild(field('Layout', layout));
 
             var padding = selectControl(PADDINGS, section.padding || 'lg');
@@ -383,6 +448,11 @@
 
         function duplicateSection(index) {
             var list = sections();
+            if (!canAddSection() || !list[index]) { return; }
+            if (list[index].columns.some(function (column) { return columnWidgets(column).length > MAX_WIDGETS_PER_COLUMN; })) {
+                showStatus('This section already has a column over the widget limit. Fix that column before duplicating; your draft is still here.', 'error');
+                return;
+            }
             var clone = JSON.parse(JSON.stringify(list[index]));
             clone.id = 'sec-' + autoId();
             clone.columns.forEach(function (column) {
@@ -402,7 +472,10 @@
         }
 
         function duplicateWidget(sectionIndex, colIndex, widgetIndex) {
-            var widgets = sections()[sectionIndex].columns[colIndex].widgets;
+            var section = sections()[sectionIndex];
+            var column = section && section.columns ? section.columns[colIndex] : null;
+            var widgets = columnWidgets(column);
+            if (!widgets[widgetIndex] || !canAddWidgetTo(column)) { return; }
             var clone = JSON.parse(JSON.stringify(widgets[widgetIndex]));
             clone.id = 'w-' + autoId();
             widgets.splice(widgetIndex + 1, 0, clone);
@@ -412,11 +485,15 @@
         function addWidgetTo(column) {
             var type = (root.querySelector('[data-sp-add-widget-type]') || {}).value;
             if (!type || !registry[type]) { showStatus('Pick a widget type first.', 'error'); return; }
+            if (!column) { showStatus('Choose a column before adding a widget.', 'error'); return; }
+            if (!Array.isArray(column.widgets)) { column.widgets = []; }
+            if (!canAddWidgetTo(column)) { return; }
             column.widgets.push(newWidget(type));
             markDirty(); renderAll();
         }
 
         function addSection() {
+            if (!canAddSection()) { return; }
             sections().push(newSection());
             markDirty(); renderAll();
             var nodes = sectionsEl.querySelectorAll('.czsp-section');
@@ -436,6 +513,62 @@
                 description: generalValue('description'),
                 document: { schema: 1, sections: JSON.parse(JSON.stringify(sections())) }
             };
+        }
+
+        /*
+         * Canonical comparison form of the current draft: the posted payload
+         * itself. Server sanitization is field-level, so the model (already
+         * sanitized on load) and the returned payload agree field by field;
+         * comparing JSON keeps edits-during-flight detectable.
+         */
+        function serializePayload(data) {
+            return JSON.stringify(data);
+        }
+
+        /*
+         * Adopt the server's sanitized payload into the local model. Section
+         * objects are replaced wholesale; the general inputs stay as typed
+         * (the server truncates to the same 160/300 caps the inputs enforce).
+         */
+        function adoptPayload(payload) {
+            if (!payload || typeof payload !== 'object') { return; }
+            if (payload.document && Array.isArray(payload.document.sections)) {
+                state.document = JSON.parse(JSON.stringify(payload.document));
+            } else if (!Array.isArray(state.document.sections)) {
+                state.document = { schema: 1, sections: [] };
+            }
+        }
+
+        /*
+         * Publication pill + Reset button reflect the server's active state
+         * (a save with zero sections keeps "PNLCS default is live" — the old
+         * pill always said "Studio content live"). The Reset button is only
+         * rendered server-side when the page is active, so it is created
+         * here when the state flips on.
+         */
+        function publishState(active, resetUrl) {
+            var pill = root.querySelector('[data-sp-pill]');
+            if (pill) {
+                pill.className = 'cza-pill' + (active ? ' cza-pill--ok' : '');
+                pill.textContent = active
+                    ? (pill.getAttribute('data-sp-pill-active') || 'Studio content live')
+                    : (pill.getAttribute('data-sp-pill-inactive') || 'PNLCS default is live');
+            }
+            var resetBtn = root.querySelector('[data-sp-reset]');
+            if (active && !resetBtn) {
+                var actions = root.querySelector('.czsp-toolbar__actions');
+                if (actions && urls.reset) {
+                    resetBtn = el('button', { type: 'button', class: 'cza-btn cza-btn--danger cza-btn--sm' });
+                    resetBtn.setAttribute('data-sp-reset', '');
+                    resetBtn.textContent = 'Restore PNLCS default';
+                    var saveBtnNode = actions.querySelector('[data-sp-save]');
+                    if (saveBtnNode) { actions.insertBefore(resetBtn, saveBtnNode); } else { actions.appendChild(resetBtn); }
+                    resetBtn.addEventListener('click', reset);
+                }
+            } else if (resetBtn) {
+                resetBtn.disabled = !active;
+                if (!active) { resetBtn.parentNode && resetBtn.parentNode.removeChild(resetBtn); }
+            }
         }
 
         /* ── actions ──────────────────────────────────────────────────── */
@@ -459,19 +592,42 @@
         }
 
         function save() {
+            if (saveInFlight) { return; }
+            var saveBtn = root.querySelector('[data-sp-save]');
+            saveInFlight = true;
+            if (saveBtn) { saveBtn.disabled = true; }
+            var seq = ++saveSeq;
+            var sent = payload();
+            var sentJson = serializePayload(sent);
             showStatus('Saving…', 'info');
-            postJson(urls.save, payload()).then(function (result) {
+            postJson(urls.save, sent).then(function (result) {
+                saveInFlight = false;
+                if (saveBtn) { saveBtn.disabled = false; }
+                // A newer save was fired meanwhile: its status and payload
+                // would lie about what the admin is looking at now.
+                if (seq !== saveSeq) { return; }
                 if (!result.ok || !result.data.success) {
                     showStatus((result.data && result.data.message) || 'The page could not be saved.', 'error');
                     return;
                 }
-                dirty = false;
-                showStatus(result.data.message || 'Page saved.', 'success');
-                var pill = root.querySelector('.czsp-toolbar .cza-pill--ok, .czsp-toolbar .cza-pill');
-                if (pill) {
-                    pill.className = 'cza-pill cza-pill--ok';
-                    pill.textContent = 'Studio content live';
+                // Adopt the server's sanitized payload — sections may have
+                // been dropped (unknown widgets, the 40/20 caps) — but only
+                // when nothing was edited while the request was in the air;
+                // edits during flight keep the editor dirty and their text.
+                if (serializePayload(payload()) === sentJson) {
+                    adoptPayload(result.data.payload);
+                    dirty = false;
+                    renderAll();
                 }
+                showStatus(result.data.message || 'Page saved.', 'success');
+                publishState(result.data.active === true);
+            }).catch(function () {
+                saveInFlight = false;
+                if (saveBtn) { saveBtn.disabled = false; }
+                if (seq !== saveSeq) { return; }
+                // Network failure: the draft stays in the editor and dirty,
+                // "Saving…" does not stick.
+                showStatus('The page could not be saved — the request failed. Your draft is still here; try again.', 'error');
             });
         }
 
@@ -492,14 +648,20 @@
 
         function reset() {
             if (!window.confirm('Restore the shipped PNLCS page? Your Studio content is kept in History and can be restored from there.')) { return; }
+            var resetBtn = root.querySelector('[data-sp-reset]');
+            if (resetBtn) { resetBtn.disabled = true; }
             showStatus('Resetting…', 'info');
             postJson(urls.reset, { confirm: true }).then(function (result) {
+                if (resetBtn) { resetBtn.disabled = false; }
                 if (!result.ok || !result.data.success) {
                     showStatus((result.data && result.data.message) || 'The page could not be reset.', 'error');
                     return;
                 }
                 dirty = false;
                 window.location.reload();
+            }).catch(function () {
+                if (resetBtn) { resetBtn.disabled = false; }
+                showStatus('The page could not be reset — the request failed. Nothing was changed.', 'error');
             });
         }
 
@@ -532,6 +694,8 @@
                 renderAll();
                 showStatus(result.data.message || 'Shipped content imported as an unsaved draft.', 'success');
                 if (sectionsEl && sectionsEl.firstChild) { sectionsEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+            }).catch(function () {
+                showStatus('The shipped content could not be imported — the request failed. Your draft is unchanged.', 'error');
             });
         }
 
@@ -563,6 +727,8 @@
                     postJson(urls.remove.replace('ID', item.id), {}).then(function (result) {
                         if (!result.ok || !result.data.success) { showStatus((result.data && result.data.message) || 'The snapshot could not be deleted.', 'error'); return; }
                         loadHistory();
+                    }).catch(function () {
+                        showStatus('The snapshot could not be deleted — the request failed. Nothing was changed.', 'error');
                     });
                 } }));
                 row.appendChild(actions);
@@ -579,6 +745,8 @@
                 }
                 dirty = false;
                 window.location.reload();
+            }).catch(function () {
+                showStatus('The revision could not be restored — the request failed. Nothing was changed.', 'error');
             });
         }
 

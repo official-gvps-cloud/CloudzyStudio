@@ -23,8 +23,8 @@ use Modules\Addons\CloudzyStudio\Support\Style;
 class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
 {
     /** Cache-busting version for the asset route. Keep in step with getVersion(). */
-    public const VERSION = '1.1.0';
-    public const ASSET_VERSION = self::VERSION.'-10';
+    public const VERSION = '1.2.0';
+    public const ASSET_VERSION = self::VERSION.'-1';
 
     public function getName(): string
     {
@@ -43,7 +43,7 @@ class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
 
     public function getVersion(): string
     {
-        return '1.1.0';
+        return '1.2.0';
     }
 
     public function getAuthor(): string
@@ -57,6 +57,22 @@ class CloudzyStudioModule implements AddonModuleInterface, AdminMenuProvider
     public function changelog(): array
     {
         return [
+            [
+                'version' => '1.2.0',
+                'date' => '2027-01-01',
+                'changes' => [
+                    'Data safety: site page saves, resets and restores are transactional with ID-based rollback, History prunes by size instead of failing a save, identical snapshots collapse, and concurrent admin saves are serialized per page — a failed write can no longer corrupt or delete revision history.',
+                    'Pages editor: saves adopt the sanitized document the server returns (dropped widgets become visible immediately), the Save button is disabled in flight, edits made during a save keep the page dirty, network failures no longer leave a stuck "Saving…", and the publication indicator plus Reset button always reflect reality.',
+                    'Backup: the full configuration export now includes published site pages and legal overrides with their metadata, per-page History, homepage History, email template History and the referenced-media list; older exports keep importing; Reset Everything names every category it deletes, and the README documents the export → Reset → import recovery procedure.',
+                    'Media protection: uploaded images, the Studio brand logo and the core site logo/favicon can no longer be deleted while referenced by published site pages, legal overrides or page History; unreadable storage fails closed and keeps the file.',
+                    'Style Builder: appearance exports import again (the round trip is fixed), layout values are strictly validated instead of silently coerced, partial imports keep guest overrides, and branding save/import/read share one sanitizer.',
+                    'Guest previews: the Layout section\'s guest controls follow the effective navigation (blank inherits the signed-in layout), and a new Guest storefront chip previews navigation, sidebar and footer changes through the full shell; Sign-in remains the separate auth preview.',
+                    'Admin UI: the Studio header grows when its tabs wrap, sticky offsets are correct for one-row and two-row headers across the preview, builder bar, variables bar and email-template list, the stacked preview switches at the same breakpoint, the pinned-preview shadow activates, the accordion meets the Variables card, unrelated dark-mode/import controls no longer trigger the unsaved-changes warning, and the preview iframe shrinks sensibly on small viewports.',
+                    'Pages and rendering: the legal page registry follows PNLCS core\'s published documents (country/Turkish legal-form settings included, saved overrides preserved), hosting-plans and VPS widgets render live catalogue data on managed pages and previews, widget defaults are no longer silently lost, the About seed resolves the :company placeholder, preview degrades to a clear message when the Cloudzy theme is inactive, and public pages read their settings in one batched query instead of one per page.',
+                    'Email templates: recipient locale matches PNLCS core (active language, shop default, no-client fallback) and the application locale is always restored; {mailbox_list}, {service_end_date}, {expiry_reason}, {ssl_status} and {service_product} merge fields are available with samples; site-relative button links are sent as absolute URLs; separator-only copy-to input no longer errors as too long; the message limit is byte-safe for the database; unknown stored template types are preserved unless changed; draft previews honor unsaved type/plaintext/disabled; template History prunes by size and tells the admin when a change could not be recorded.',
+                    'Internal: one shared storage helper now powers the homepage, site-page and email-history stores (encrypted chunked JSON, history budgets, transactional revisions), and new contract tests pin Studio to core\'s legal, email and locale behaviour.',
+                ],
+            ],
             [
                 'version' => '1.1.0',
                 'date' => '2026-12-30',

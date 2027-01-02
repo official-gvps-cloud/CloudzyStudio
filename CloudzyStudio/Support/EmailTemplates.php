@@ -43,10 +43,13 @@ final class EmailTemplates
      */
     public const PERMISSION = 'manage_email_templates';
 
-    /** Editor caps. The message cap matches what a 60 KB encrypted addon
-     *  row is not needed for — bodies live in core's table, not here. */
+    /** Editor caps. MAX_MESSAGE is a character guard for the editor; the
+     *  authoritative limit is MAX_MESSAGE_BYTES, because core stores bodies
+     *  in a MySQL TEXT column capped at 65,535 BYTES — 20,000 four-byte
+     *  UTF-8 characters would be 80,000 bytes and overflow it. */
     public const MAX_SUBJECT = 200;
     public const MAX_MESSAGE = 20000;
+    public const MAX_MESSAGE_BYTES = 65000;
     public const MAX_COPY_TO = 255;
     public const MAX_FROM_NAME = 100;
     public const MAX_FROM_EMAIL = 190;
@@ -128,12 +131,17 @@ final class EmailTemplates
         ],
         'product' => [
             'product_name' => 'Product name',
+            'service_product' => 'Service product name',
             'service_domain' => 'Service domain',
             'service_username' => 'Service username',
             'service_password' => 'Service password',
             'suspend_reason' => 'Suspension reason',
             'termination_date' => 'Service termination date',
+            'mailbox_list' => 'Mailbox usage list (plain text)',
+            'service_end_date' => 'Service expiry date',
+            'expiry_reason' => 'Why the service is expiring',
             'ssl_domain' => 'Certificate domain',
+            'ssl_status' => 'Certificate order status',
             'days_remaining' => 'Days remaining',
             'days_until_expiry' => 'Days until certificate expiry',
             'days_overdue' => 'Days overdue',
@@ -143,6 +151,7 @@ final class EmailTemplates
         ],
         'service' => [
             'product_name' => 'Product name',
+            'service_product' => 'Service product name',
             'service_domain' => 'Service domain',
             'service_username' => 'Service username',
             'service_password' => 'Service password',
@@ -224,6 +233,42 @@ final class EmailTemplates
         return in_array($type, self::TYPES, true) ? $type : (in_array($fallback, self::TYPES, true) ? $fallback : 'general');
     }
 
+    /**
+     * The type a save stores. Core keeps whatever string the edit form posts
+     * (ConfigController::updateEmailTemplate), so Studio must not silently
+     * rewrite a stored type either:
+     *
+     *   - the stored type survives a save that did not intentionally change
+     *     it — that is, when nothing was posted or when the posted value is
+     *     the sanitised fallback the editor's select would send for it,
+     *   - an explicit pick of a known type applies that pick, even when the
+     *     stored type is unknown (that is how an unknown type is retired),
+     *   - anything else posted (a hand-crafted unknown value) keeps the
+     *     stored type rather than inventing one.
+     */
+    public static function resolveType(?string $posted, string $storedType): string
+    {
+        $posted = trim((string) $posted);
+        $stored = trim($storedType) !== '' ? trim($storedType) : 'general';
+
+        if (in_array($stored, self::TYPES, true)) {
+            // Known stored type: an explicit known pick wins, everything
+            // else keeps what is stored.
+            return in_array($posted, self::TYPES, true) ? $posted : $stored;
+        }
+
+        // Unknown stored type: posted nothing, or exactly the fallback the
+        // select shows for it — the save did not touch the type.
+        $fallback = self::sanitizeType($stored);
+        if ($posted === '' || $posted === $fallback) {
+            return $stored;
+        }
+
+        // An explicit, different pick: known types apply, unknown ones
+        // cannot (never store a type even the catalogue does not know).
+        return in_array($posted, self::TYPES, true) ? $posted : $stored;
+    }
+
     /* ── field sanitising (mirrors the core update rules + caps) ─────── */
 
     /** Subjects are single lines: every control character goes. */
@@ -236,13 +281,22 @@ final class EmailTemplates
 
     /** Bodies keep newlines and tabs; every other control character goes,
      *  end-of-line variants are normalised to \n (the comparison core makes
-     *  for the custom flag expects exactly that normal form). */
+     *  for the custom flag expects exactly that normal form). The character
+     *  cap keeps the editor sane, then the BYTE cap enforces what core's
+     *  TEXT column can actually store: truncation walks back to a character
+     *  boundary with mb_strcut so no multi-byte character is ever cut in
+     *  half and the result never exceeds MAX_MESSAGE_BYTES. */
     public static function sanitizeMessage(string $message): string
     {
         $message = str_replace(["\r\n", "\r"], "\n", $message);
         $message = preg_replace('/[^\P{Cc}\n\t]/u', '', $message) ?? '';
+        $message = mb_substr($message, 0, self::MAX_MESSAGE);
 
-        return mb_substr($message, 0, self::MAX_MESSAGE);
+        if (strlen($message) > self::MAX_MESSAGE_BYTES) {
+            $message = mb_strcut($message, 0, self::MAX_MESSAGE_BYTES, 'UTF-8');
+        }
+
+        return $message;
     }
 
     public static function sanitizeFromName(string $fromName): string
@@ -385,12 +439,17 @@ final class EmailTemplates
             'renewal_list' => "Starter Hosting — renews 14 January 2027\nPro VPS — renews 21 January 2027",
             'account_name' => 'Sample Account',
             'product_name' => 'Pro VPS',
+            'service_product' => 'Pro VPS',
             'service_domain' => 'example.test',
             'service_username' => 'sample_user',
             'service_password' => 'sample-only-not-a-real-password',
             'suspend_reason' => 'Sample reason: the invoice is unpaid',
             'termination_date' => '12 January 2027',
+            'mailbox_list' => "hello@example.test — 92% of 5 GB used\ninfo@example.test — 81% of 2 GB used",
+            'service_end_date' => '12 January 2027',
+            'expiry_reason' => 'The service has not been renewed — renew it to keep it running.',
             'ssl_domain' => 'example.test',
+            'ssl_status' => 'awaiting configuration',
             'days_remaining' => '14',
             'days_until_expiry' => '14',
             'days_overdue' => '3',
@@ -467,7 +526,21 @@ final class EmailTemplates
             // must be computed from it, not from the raw input.
             : self::bodyChanged($template, $hasDraftMessage ? $draftMessage : null);
 
-        $type = self::sanitizeType($template->type);
+        // The draft's unsaved envelope: a type the form posts (validated
+        // against the catalogue, falling back to the stored value the same
+        // way a save resolves it) and the two toggles as booleans. Without
+        // an override the SAVED state shows — and the stored type is shown
+        // as-is even when the catalogue does not know it, exactly what the
+        // save keeps (an unknown type is never silently rewritten).
+        $type = array_key_exists('type', $overrides) && is_scalar($overrides['type'])
+            ? self::resolveType((string) $overrides['type'], (string) $template->type)
+            : (trim((string) $template->type) !== '' ? trim((string) $template->type) : 'general');
+        $plaintext = array_key_exists('plaintext', $overrides) && is_scalar($overrides['plaintext'])
+            ? filter_var($overrides['plaintext'], FILTER_VALIDATE_BOOLEAN)
+            : (bool) $template->plaintext;
+        $disabled = array_key_exists('disabled', $overrides) && is_scalar($overrides['disabled'])
+            ? filter_var($overrides['disabled'], FILTER_VALIDATE_BOOLEAN)
+            : (bool) $template->disabled;
         $vars = $vars !== null ? $vars : self::sampleVars($clientAreaUrl, $companyName);
 
         $subject = self::merge($draftSubject, $vars);
@@ -482,8 +555,8 @@ final class EmailTemplates
             'type' => $type,
             'type_label' => self::typeLabel($type),
             'custom' => $custom,
-            'plaintext' => (bool) $template->plaintext,
-            'disabled' => (bool) $template->disabled,
+            'plaintext' => $plaintext,
+            'disabled' => $disabled,
             // 'custom' = the wording the listener would send instead of the
             // built-in design; 'builtin' = the built-in email still goes out
             // and this text is the reference copy.

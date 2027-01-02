@@ -7,6 +7,13 @@
 @php
     $czEdit = false;
     $czDocument = is_array($czPayload['document'] ?? null) ? $czPayload['document'] : ['schema' => 1, 'sections' => []];
+    // page.document's widgets read the welcome view vars; the controller
+    // passes the same catalogue the homepage preview does, so a hosting-plans
+    // widget paints real plans here exactly like on the published page.
+    $products = $czProducts ?? collect();
+    $domainPricing = $czDomainPricing ?? collect();
+    $apps = $czApps ?? [];
+    $currency = $czCurrency ?? null;
 @endphp
 @extends('legal.layout')
 

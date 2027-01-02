@@ -5,8 +5,11 @@
     $activeTab = 'emails';
     $v = \Modules\Addons\CloudzyStudio\CloudzyStudioModule::ASSET_VERSION;
     $types = \Modules\Addons\CloudzyStudio\Support\EmailTemplates::TYPES;
+    // The stored type is shown as-is even when the catalogue does not know
+    // it (the select gains a "kept as saved" option) — a save that does not
+    // intend to change it must never silently rewrite it.
     $selectedType = $selected
-        ? \Modules\Addons\CloudzyStudio\Support\EmailTemplates::sanitizeType($selected->type)
+        ? (trim((string) $selected->type) !== '' ? trim((string) $selected->type) : 'general')
         : 'general';
     $czMailConfig = [
         'csrf' => csrf_token(),
@@ -126,6 +129,12 @@
                                         @foreach($types as $type)
                                             <option value="{{ $type }}" @selected($type === $selectedType)>{{ \Modules\Addons\CloudzyStudio\Support\EmailTemplates::typeLabel($type) }} ({{ $type }})</option>
                                         @endforeach
+                                        {{-- A stored type the catalogue does not know keeps its value: the
+                                             option posts it back untouched, so a save that did not intend to
+                                             change the type never silently rewrites it (resolveType keeps it). --}}
+                                        @if(! in_array($selectedType, $types))
+                                            <option value="{{ $selectedType }}" selected>Unknown (kept as saved) ({{ $selectedType }})</option>
+                                        @endif
                                     </select>
                                     <span class="cza-hint">Client contacts choose which kinds they receive, by this type.</span>
                                 </div>
@@ -168,7 +177,9 @@
                             <div class="cza-mail__chips-row">
                                 <span class="cza-label">Merge fields</span>
                                 <div class="cza-mail__chips" data-cz-mail-chips aria-label="Merge fields — click to insert">
-                                    @foreach($fields[$selectedType] ?? [] as $field => $label)
+                                    {{-- An unknown stored type shows the common set: the JS re-renders these
+                                         chips from config.fields when the type select changes. --}}
+                                    @foreach($fields[$selectedType] ?? \Modules\Addons\CloudzyStudio\Support\EmailTemplates::COMMON_FIELDS as $field => $label)
                                         <button type="button" class="cza-mail__chip" data-insert="{{ '{'.$field.'}' }}" title="{{ $label }}">{{ '{'.$field.'}' }}</button>
                                     @endforeach
                                 </div>

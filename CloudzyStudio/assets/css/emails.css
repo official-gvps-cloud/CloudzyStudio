@@ -96,6 +96,10 @@
 
 /* ── template list ───────────────────────────────────────────────────── */
 
+/* Pins under the sticky shell header; on the 1100–1294px band the header
+   wraps its tabs onto a second row and the list shifts by the grown height
+   (the matching band lives at the foot of admin.css — this sheet only
+   carries the emails screen's own base offset). */
 .cza-mail__list {
     position: sticky;
     top: calc(var(--cza-header-h) + var(--cza-space-3));
@@ -103,6 +107,13 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+}
+
+@media (min-width: 981px) and (max-width: 1294px) {
+    .cza .cza-mail__list {
+        top: calc(var(--cza-header-h) + var(--cza-header-row2) + var(--cza-space-3));
+        max-height: calc(100vh - var(--cza-header-h) - var(--cza-header-row2) - var(--cza-space-5));
+    }
 }
 
 @media (max-width: 980px) {

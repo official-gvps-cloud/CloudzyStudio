@@ -714,4 +714,59 @@ class PageTest extends TestCase
         $this->assertStringNotContainsString('class=', $html);
         $this->assertStringNotContainsString('div', $html);
     }
+
+    public function test_editor_validation_accepts_twenty_widgets_and_rejects_the_twenty_first_without_changing_legacy_sanitizing(): void
+    {
+        $widget = ['type' => 'heading', 'props' => ['text' => 'Widget']];
+        $raw = ['sections' => [[
+            'layout' => 'full',
+            'columns' => [['widgets' => array_fill(0, Page::MAX_WIDGETS_PER_COLUMN, $widget)]],
+        ]]];
+
+        $this->assertNull(Page::editorValidationError($raw));
+
+        $raw['sections'][0]['columns'][0]['widgets'][] = $widget;
+        $this->assertSame(
+            'Section 1, column 1 has 21 widgets. A column can hold at most 20; move or remove widgets before saving. Your draft was not changed.',
+            Page::editorValidationError($raw)
+        );
+        $this->assertCount(
+            Page::MAX_WIDGETS_PER_COLUMN,
+            Page::sanitize($raw)['sections'][0]['columns'][0]['widgets'],
+            'the stored-row sanitiser keeps its existing cap; editor controllers must preflight writes'
+        );
+    }
+
+    public function test_editor_validation_rejects_nonempty_overflow_columns_and_preserves_legacy_sanitizing(): void
+    {
+        $widget = ['type' => 'heading', 'props' => ['text' => 'Keep me']];
+        $raw = ['sections' => [[
+            'layout' => 'half',
+            'columns' => [
+                ['widgets' => [$widget]],
+                ['widgets' => []],
+                ['widgets' => [$widget]],
+            ],
+        ]]];
+
+        $error = Page::editorValidationError($raw);
+        $this->assertIsString($error);
+        $this->assertStringContainsString('overflow column 3', $error);
+        $this->assertStringContainsString('your draft was not changed', $error);
+
+        $clean = Page::sanitize($raw);
+        $this->assertCount(2, $clean['sections'][0]['columns']);
+        $this->assertSame([], $clean['sections'][0]['columns'][1]['widgets']);
+    }
+
+    public function test_editor_validation_rejects_the_forty_first_section_before_the_legacy_cap(): void
+    {
+        $section = ['layout' => 'full', 'columns' => [['widgets' => []]]];
+        $raw = ['sections' => array_fill(0, Page::MAX_SECTIONS + 1, $section)];
+
+        $error = Page::editorValidationError($raw);
+        $this->assertIsString($error);
+        $this->assertStringContainsString('at most 40 sections', $error);
+        $this->assertCount(Page::MAX_SECTIONS, Page::sanitize($raw)['sections']);
+    }
 }

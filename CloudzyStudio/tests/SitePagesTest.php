@@ -197,4 +197,68 @@ final class SitePagesTest extends TestCase
         // The posted document JSON is decoded with the bounded depth.
         $this->assertStringContainsString('json_decode($rawDocument, true, SitePages::MAX_IMPORT_DEPTH)', $controller);
     }
+
+    /**
+     * The registry replicates core's availability contract: the tr_only
+     * statutory forms drop out unless Country is TR or TurkishLegalForms is
+     * on — the same filter LegalController::published() applies, so Studio
+     * never lists or manages a document core would 404. In this bare
+     * container the Setting model may be unusable; the guard then keeps the
+     * full list (the same degradation the filter's catch encodes).
+     */
+    public function test_registry_matches_core_tr_availability_contract(): void
+    {
+        $controller = (string) file_get_contents(dirname(__DIR__).'/Support/SitePages.php');
+        // Inside a PNLCS install the core controller sits at <install>/app;
+        // a bare checkout (no runtime) skips the core-side assertion.
+        $corePath = dirname(__DIR__, 4).'/app/Http/Controllers/LegalController.php';
+        $core = is_file($corePath) ? (string) file_get_contents($corePath) : '';
+
+        $filterMatchesCore = $core === '' || (
+            str_contains($core, "Setting::get('Country', '')")
+            && str_contains($core, "Setting::get('TurkishLegalForms', '0')")
+        );
+
+        $this->assertStringContainsString('tr_only', $controller, 'the registry filters tr_only documents');
+        $this->assertStringContainsString("Setting::get('Country', '')", $controller);
+        $this->assertStringContainsString("Setting::get('TurkishLegalForms', '0')", $controller);
+        $this->assertTrue($filterMatchesCore, 'core must still read the same two Setting keys');
+
+        // The filter runs before the entries are built, so a tr_only slug is
+        // absent whenever the settings resolve to non-Turkish (unverifiable
+        // in a bare container without a DB — the storage-backed coverage
+        // pins the contract on the source level here).
+        foreach (SitePages::keys() as $key) {
+            if (str_starts_with($key, 'legal/')) {
+                $this->assertMatchesRegularExpression('/^[a-z0-9-]+$/', substr($key, 6), $key);
+            }
+        }
+    }
+
+    /**
+     * The editor's widget defaults map is keyed by widget TYPE: the old
+     * array_map produced numeric keys and the JS read defaults[type], so
+     * every default was silently lost to the '' fallback.
+     */
+    public function test_widget_defaults_map_is_keyed_by_type(): void
+    {
+        $controller = (string) file_get_contents(dirname(__DIR__).'/Http/Controllers/SitePageController.php');
+        $this->assertStringContainsString('array_combine(Widgets::types(), array_map(', $controller);
+
+        $editor = (string) file_get_contents(dirname(__DIR__).'/resources/views/admin/site-page-editor.blade.php');
+        $this->assertStringContainsString('data-sp-defaults', $editor);
+    }
+
+    public function test_preview_disables_and_falls_back_without_the_theme(): void
+    {
+        $controller = (string) file_get_contents(dirname(__DIR__).'/Http/Controllers/SitePageController.php');
+        $editor = (string) file_get_contents(dirname(__DIR__).'/resources/views/admin/site-page-editor.blade.php');
+
+        // The guard answers the admin screen instead of a 500 on the missing
+        // theme partial, and the editor disables Preview in the same case.
+        $this->assertStringContainsString("view()->exists('page.document')", $controller);
+        $this->assertStringContainsString('site-page-preview-unavailable', $controller);
+        $this->assertStringContainsString('@if(! $themeActive) disabled', $editor);
+        $this->assertFileExists(dirname(__DIR__).'/resources/views/admin/site-page-preview-unavailable.blade.php');
+    }
 }

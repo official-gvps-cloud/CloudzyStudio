@@ -58,6 +58,7 @@ class SitePageController
             abort(404);
         }
         $payload = SitePages::storedPayload($key);
+        $themeActive = Takeover::active();
 
         return view('cloudzy-studio::admin.site-page-editor', [
             'entry' => $entry,
@@ -65,10 +66,15 @@ class SitePageController
             'active' => $payload !== null && SitePages::isActive($payload),
             'revisions' => SitePages::revisions($key),
             'widgetRegistry' => Widgets::forBuilder(),
-            'widgetDefaults' => array_map(static fn (string $type): array => Widgets::defaults($type), Widgets::types()),
+            // Keyed by widget type: the editor reads defaults[type], and the
+            // numeric-keyed list array_map produced was silently lost there.
+            'widgetDefaults' => array_combine(Widgets::types(), array_map(
+                static fn (string $type): array => Widgets::defaults($type),
+                Widgets::types()
+            )),
             'layouts' => Page::LAYOUTS,
             'paddings' => Page::PADDING,
-            'themeActive' => Takeover::active(),
+            'themeActive' => $themeActive,
         ]);
     }
 
@@ -82,6 +88,10 @@ class SitePageController
             abort(404);
         }
         $data = $this->validatePayload($request);
+        $documentError = Page::editorValidationError(is_array($data['document'] ?? null) ? $data['document'] : []);
+        if ($documentError !== null) {
+            return $this->errorResponse($request, $documentError);
+        }
         try {
             $payload = SitePages::save($key, [
                 'title' => $data['title'] ?? '',
@@ -99,8 +109,11 @@ class SitePageController
         if ($request->expectsJson() || $request->ajax()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Page saved. The public page shows your content now.',
+                'message' => SitePages::isActive($payload)
+                    ? 'Page saved. The public page shows your content now.'
+                    : 'Page saved. The page has no sections yet, so the shipped PNLCS page stays live.',
                 'payload' => $payload,
+                'active' => SitePages::isActive($payload),
                 'updated_at' => date('c'),
             ]);
         }
@@ -128,6 +141,9 @@ class SitePageController
             return response()->json([
                 'success' => true,
                 'message' => 'The shipped PNLCS page is live again. Your content stays in History.',
+                'payload' => null,
+                'active' => false,
+                'updated_at' => date('c'),
             ]);
         }
 
@@ -146,16 +162,36 @@ class SitePageController
         if ($entry === null) {
             abort(404);
         }
+        // The preview template extends legal.layout and includes the theme's
+        // page.document partial; theme views are only registered while the
+        // theme is active (ThemeManager::applyViewPaths), so without Cloudzy
+        // the render would 500 on a missing view. Answer a clear admin
+        // screen instead — the editor disables Preview in the same case.
+        if (! Takeover::active() || ! view()->exists('page.document')) {
+            return response()
+                ->view('cloudzy-studio::admin.site-page-preview-unavailable', [
+                    'entry' => $entry,
+                ])
+                ->header('Cache-Control', 'no-store, private');
+        }
         $data = $this->validatePayload($request);
+        $documentError = Page::editorValidationError(is_array($data['document'] ?? null) ? $data['document'] : []);
+        if ($documentError !== null) {
+            return $this->errorResponse($request, $documentError);
+        }
         $payload = SitePages::sanitize([
             'title' => $data['title'] ?? '',
             'description' => $data['description'] ?? '',
             'document' => is_array($data['document'] ?? null) ? $data['document'] : [],
         ]);
         // Legal entries carry no translation keys (their own metadata is the
-        // fallback), so translate only when a key exists.
+        // fallback), so translate only when a key exists. The :company
+        // placeholder in the core About description needs the same company
+        // name replacement the public theme view applies.
         $defaultTitle = ($entry['title_key'] ?? '') !== '' ? __($entry['title_key']) : '';
-        $defaultDescription = ($entry['description_key'] ?? '') !== '' ? __($entry['description_key']) : '';
+        $defaultDescription = ($entry['description_key'] ?? '') !== ''
+            ? __($entry['description_key'], ['company' => SitePageSeeds::companyName()])
+            : '';
         if (! is_string($defaultTitle)) {
             $defaultTitle = '';
         }
@@ -171,8 +207,41 @@ class SitePageController
                 // natural title fallback instead of an empty page title.
                 'czTitle' => $payload['title'] !== '' ? $payload['title'] : ($defaultTitle !== '' ? $defaultTitle : (string) $entry['label']),
                 'czDescription' => $payload['description'] !== '' ? $payload['description'] : ($defaultDescription !== '' ? $defaultDescription : (string) ($entry['seed_description'] ?? '')),
+                // The preview reuses page.document; its hosting-plans widget
+                // and image/label helpers read the same vars the homepage
+                // preview passes (WebsiteController::preview).
+                'czProducts' => $this->previewProducts(),
+                'czCurrency' => $this->previewCurrency(),
             ])
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Visible products for the preview canvas, mirroring both the homepage
+     * controller and WebsiteController::preview so hosting-plans widgets
+     * render real plans in previews of managed pages.
+     */
+    private function previewProducts(): \Illuminate\Support\Collection
+    {
+        try {
+            return \App\Models\Product::with('pricing', 'group', 'translations', 'terms')
+                ->where('hidden', false)
+                ->where('retired', false)
+                ->orderBy('sort_order')
+                ->get();
+        } catch (\Throwable) {
+            return collect();
+        }
+    }
+
+    /** The default currency for preview price formatting, or null. */
+    private function previewCurrency(): ?\App\Models\Currency
+    {
+        try {
+            return \App\Models\Currency::getDefault();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**
@@ -237,7 +306,12 @@ class SitePageController
         } catch (\InvalidArgumentException) {
             return response()->json(['success' => false, 'message' => 'That revision no longer exists.'], 404);
         } catch (\LengthException) {
-            return response()->json(['success' => false, 'message' => 'That revision is too large to store.'], 422);
+            // The overflow is on the snapshot of the CURRENT page that the
+            // restore takes first, not on the revision being restored — the
+            // revision itself is already stored and fits. Nothing changed.
+            return response()->json(['success' => false, 'message' => 'The current page is too large to snapshot for History, so the revision was not restored. Shorten the page content first.'], 422);
+        } catch (\RuntimeException $exception) {
+            return response()->json(['success' => false, 'message' => $exception->getMessage()], 422);
         } catch (\Throwable) {
             return response()->json(['success' => false, 'message' => 'The revision could not be restored; nothing was changed.'], 500);
         }
@@ -248,6 +322,7 @@ class SitePageController
                 ? 'Restored. The shipped PNLCS page is live again.'
                 : 'Revision restored. The public page shows it now.',
             'payload' => $restored,
+            'active' => $restored !== null && SitePages::isActive($restored),
             'items' => SitePages::revisions($key),
         ]);
     }
@@ -292,7 +367,9 @@ class SitePageController
             'title' => ['nullable', 'string', 'max:160'],
             'description' => ['nullable', 'string', 'max:300'],
             'document' => ['required', 'array'],
-            'document.sections' => ['nullable', 'array', 'max:40'],
+            'document.sections' => ['nullable', 'array', 'max:'.Page::MAX_SECTIONS],
+        ], [
+            'document.sections.max' => 'A page can contain at most '.Page::MAX_SECTIONS.' sections. Remove or combine sections before saving; your draft was not changed.',
         ]);
     }
 

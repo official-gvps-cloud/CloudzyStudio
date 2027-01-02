@@ -29,8 +29,13 @@
     /* One shared control height for selects, inputs, buttons and segmented
        controls (the old 36px baseline, tightened). */
     --cza-control-h: 34px;
-    /* Sticky header reference height; the sticky bars below it align here. */
+    /* Sticky header reference height; the sticky bars below it align here.
+       --cza-header-row2 is the height the header GROWS by when its tab
+       strip wraps to a second scrollable row (row gap + tab line + the
+       released block padding) so wrapped-state sticky offsets stay in sync
+       with the real bar. */
     --cza-header-h: 56px;
+    --cza-header-row2: 50px;
     color: var(--cza-ink);
     font-size: 13.5px;
     line-height: 1.55;
@@ -125,12 +130,15 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 
 .cza *, .cza *::before, .cza *::after { box-sizing: border-box; }
 
-/* Header: one compact sticky bar, exactly --cza-header-h tall. The core
-   admin stylesheet styles h1 with a much larger line-height, which used to
-   inflate the bar; every line here is height-pinned so mark, title, tabs
-   and pill share one vertical center. Sticky at the viewport top with a
-   blurred surface so content reads as passing under it; the bars that were
-   sticky before align to --cza-header-h. */
+/* Header: one compact sticky bar, exactly --cza-header-h tall in its
+   single-row state. The core admin stylesheet styles h1 with a much larger
+   line-height, which used to inflate the bar; every line here is
+   height-pinned so mark, title, tabs and pill share one vertical center.
+   Sticky at the viewport top with a blurred surface so content reads as
+   passing under it; the bars that were sticky before align to the header's
+   current height (--cza-header-h, + --cza-header-row2 when the tabs have
+   wrapped). Narrow containers release the fixed height so the wrapped tab
+   row GROWS the bar instead of overflowing it. */
 .cza-header {
     position: sticky;
     top: 0;
@@ -225,7 +233,24 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 }
 .cza-tabs a:focus-visible { outline: 2px solid var(--cza-primary-deep); outline-offset: 1px; }
 .cza-header { container-type: inline-size; }
-@container (max-width: 1099px) {
+/* The wrapped tab strip becomes its own row INSIDE the header. This state
+   must key off the VIEWPORT, not a container query: .cza-header is the
+   query container itself and a container query never styles its own
+   container, so the released height never applied and the wrapped tab row
+   clipped inside the 56px bar. 1099px of content width is ~1294px of
+   viewport (the core admin floats its 195px sidebar), the same ceiling the
+   two-row sticky offsets below use. The wrapped bar keeps a definite
+   height EQUAL to those offsets — min-height pins it to
+   --cza-header-h + --cza-header-row2 (height stays auto so the bar can
+   still grow past it) and the flex lines stretch to share the space — so
+   the bars that offset by header-h + row2 align with the real bar at
+   every width instead of guessing at its rendered height. */
+@media (max-width: 1294px) {
+    .cza-header {
+        height: auto;
+        min-height: calc(var(--cza-header-h) + var(--cza-header-row2));
+        padding-block: var(--cza-space-2);
+    }
     .cza-header .cza-tabs { order: 4; flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; }
 }
 @container (max-width: 620px) {
@@ -245,12 +270,16 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset i {
 /* The stage stretches to the row height so the sticky preview can travel
    while the (taller) left panel scrolls under the shell header. */
 .cza-grid--style > .cza-style__stage { align-self: stretch; }
-@media (max-width: 1100px) {
-    .cza-grid--style { grid-template-columns: 1fr; }
-    /* Stacked: the preview flows with the page again at its natural height. */
-    .cza-preview { position: static; height: auto; min-height: 0; }
-    .cza-preview__frame { min-height: 620px; }
-}
+/* Breakpoint unification (the core admin reserves a 195px sidebar, so the
+   .cza content column is ~viewport minus 195px): the wrapped two-row header
+   kicks in at 1099px of CONTENT width, i.e. ~1294px of viewport. Between
+   1100px and 1294px the header already wraps, so the two-column layout and
+   every sticky bar use the two-row offsets; below 1100px of viewport the
+   preview stacks and the sticky bars release entirely. The .cza-preview
+   overrides for both ranges live with the preview component further down:
+   same specificity as its base rule, so they must sit AFTER it to win the
+   cascade (an earlier copy was silently beaten and the preview stayed
+   sticky on stacked layouts). */
 .cza-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cza-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 900px) { .cza-grid--2, .cza-grid--4 { grid-template-columns: minmax(0, 1fr); } }
@@ -468,7 +497,9 @@ select:disabled, .cza select:disabled { opacity: .55; cursor: not-allowed; backg
 
 /* Preview frame: the pane fills the remaining viewport height and pins
    under the sticky shell header while the left panel scrolls, so the
-   preview (and its toolbar with Save/Reset) never leaves reach. */
+   preview (and its toolbar with Save/Reset) never leaves reach. The
+   min-height keeps the pane usable on short desktop viewports while the
+   height calc still shrinks with the window. */
 .cza-preview {
     display: flex;
     flex-direction: column;
@@ -503,8 +534,29 @@ select:disabled, .cza select:disabled { opacity: .55; cursor: not-allowed; backg
     min-width: 80px;
 }
 .cza-preview__frame { flex: 1 1 auto; min-height: 0; background: var(--cza-surface); }
-.cza-preview__frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--cza-surface); min-height: 620px; }
+/* The 620px floor only guards the tall two-column preview: on stacked and
+   mobile layouts the frame shrinks with the viewport instead (the sane
+   420px floor lives on the media queries below), so a short window can
+   never clip the sticky pane. */
+.cza-preview__frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--cza-surface); min-height: 420px; }
 .cza-preview--mobile .cza-preview__frame iframe { width: 390px; margin: 0 auto; }
+/* Responsive preview states, kept AFTER the base rules above on purpose:
+   they share the base specificity, so source order decides the cascade.
+   Two-row range (1100-1294px): the pane pins under the grown two-row
+   header; below 1100px the grid stacks and the preview flows with the page
+   again (the frame grows with the viewport but keeps a usable floor, so a
+   short window is never pinned to the old fixed 620px). */
+@media (min-width: 1100px) and (max-width: 1294px) {
+    .cza-preview {
+        top: calc(var(--cza-header-h) + var(--cza-header-row2));
+        height: calc(100vh - var(--cza-header-h) - var(--cza-header-row2) - var(--cza-space-4));
+    }
+}
+@media (max-width: 1099px) {
+    .cza-grid--style { grid-template-columns: 1fr; }
+    .cza-preview { position: static; height: auto; min-height: 0; }
+    .cza-preview__frame { min-height: 62vh; }
+}
 .cza-preview__pages { display: flex; gap: 4px; flex-wrap: wrap; }
 .cza-preview__pages button {
     border: 1px solid var(--cza-line);
@@ -707,7 +759,8 @@ select:disabled, .cza select:disabled { opacity: .55; cursor: not-allowed; backg
     padding: 8px 10px; margin-bottom: 12px;
     background: var(--cza-card); border: 1px solid var(--cza-line);
     border-radius: var(--cza-radius); box-shadow: var(--cza-shadow);
-    /* Pins right under the sticky shell header. */
+    /* Pins right under the sticky shell header; +50px keeps it below the
+       wrapped tab row on narrow viewports (see the studio-wrap queries). */
     position: sticky; top: var(--cza-header-h); z-index: 40;
 }
 .cza-builder-bar__title { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
@@ -1012,12 +1065,15 @@ select:disabled, .cza select:disabled { opacity: .55; cursor: not-allowed; backg
    keeps working without new dark overrides. */
 
 /* Style screen cards stack; the spacing lives here instead of inline
-   margins in the view. */
-.cza-grid--style .cza-card + .cza-card { margin-top: var(--cza-space-4); }
+   margins in the view. The accordion sections are .cza-acc (not .cza-card),
+   so the accordion → Variables card gap needs its own sibling rule. */
+.cza-grid--style .cza-card + .cza-card,
+.cza-grid--style .cza-acc + .cza-card { margin-top: var(--cza-space-4); }
 
-/* The Style screen is its own container so its sticky bars can align to
-   the shell header at every width (the header grows a second row on
-   narrow containers). */
+/* The Style screen is its own container: the header's tab strip wraps by
+   the CONTENT width of .cza (the header's own container query), and the
+   Style screen's two-row sticky offsets key off the matching viewport
+   widths so every breakpoint switches together. */
 .cza-style { container-type: inline-size; }
 
 /* ── Style screen: the left panel's accordion sections ───────────────────
@@ -1262,6 +1318,8 @@ select:disabled, .cza select:disabled { opacity: .55; cursor: not-allowed; backg
 }
 @media (max-width: 430px) {
     .cza-preview--mobile .cza-preview__frame iframe { width: 100%; }
+    /* Phones: the frame shrinks with the viewport; 420px stays the floor. */
+    .cza-preview__frame, .cza-preview__frame iframe { min-height: 420px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .cza-picker__caret { transition: none; }
@@ -1396,15 +1454,25 @@ html[data-app="admin"][data-theme="dark"] .cza .cza-section-preset__meta i { col
     .cza-builder-panel { scroll-behavior: auto; }
 }
 
-/* On narrow containers the shell header grows a second row (the tab strip
-   becomes its own scrollable row), so the Style screen's pinned bars align
-   below that row instead of --cza-header-h alone. The extra 46px matches
-   the tab row's height; .cza-style is the container that reports the
-   actual width the header wraps in. */
-@container (max-width: 1099px) {
-    .cza-style .cza-preview {
-        top: calc(var(--cza-header-h) + 46px);
-        height: calc(100vh - var(--cza-header-h) - 62px);
+/* Two-row header adjustments. The shell header wraps its tab strip onto a
+   second row at 1099px of .cza CONTENT width; the core admin layout
+   reserves a 195px sidebar below 1275px of viewport, so content width
+   tracks viewport minus ~195px. Both header states therefore key off
+   VIEWPORT widths: from 1100px to 1294px the header is two rows tall (the
+   preview stays two-column), and every sticky bar — preview pane, website
+   builder bar, variables bar and the emails list — offsets by the grown
+   height. Below 1100px the style screen stacks and the emails grid goes
+   single-column, so only the bars that survive still need the two-row top. */
+@media (min-width: 1100px) and (max-width: 1294px) {
+    .cza-builder-bar,
+    .cza-vars-card .cza-vars__bar {
+        top: calc(var(--cza-header-h) + var(--cza-header-row2));
     }
-    .cza-style .cza-vars-card .cza-vars__bar { top: calc(var(--cza-header-h) + 46px); }
+}
+@media (max-width: 1099px) {
+    .cza-builder-bar,
+    .cza-vars-card .cza-vars__bar,
+    .cza .cza-mail__list {
+        top: calc(var(--cza-header-h) + var(--cza-header-row2));
+    }
 }

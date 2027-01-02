@@ -26,8 +26,11 @@ namespace Modules\Addons\CloudzyStudio\Support;
  * through EmailTemplates::escape() before it enters the HTML, and button URLs
  * are restricted to http(s), mailto:, a site-relative path starting with one
  * slash, or a lone `{merge_field}` placeholder (resolved before rendering in
- * the real mail pipeline). An unsafe URL never becomes a link: the button's
- * label renders as an ordinary paragraph instead.
+ * the real mail pipeline). A site-relative path is absolutized at render time
+ * with the same `url()` helper core's own mailables use, so a recipient's mail
+ * client never sees a bare `/path` (an unreadable link); when no URL generator
+ * is available the path is kept as-is. An unsafe URL never becomes a link: the
+ * button's label renders as an ordinary paragraph instead.
  *
  * A stored template body with merge fields must go through renderTemplate():
  * the operator's markdown is parsed FIRST, then the fields are substituted
@@ -216,7 +219,7 @@ final class EmailBlocks
 
                 case self::BUTTON:
                     $label = (string) ($block['label'] ?? '');
-                    $url = self::safeUrl((string) ($block['url'] ?? ''));
+                    $url = self::renderUrl((string) ($block['url'] ?? ''));
                     if ($url === null) {
                         // Refused URL: keep the words, never the link.
                         if (trim($label) !== '') {
@@ -373,6 +376,48 @@ final class EmailBlocks
     public static function isSafeUrl(string $url): bool
     {
         return self::safeUrl($url) !== null;
+    }
+
+    /**
+     * The URL a rendered button points at: safeUrl()'s decision, then a
+     * site-relative path (/path, not //host) absolutized against the install
+     * root. Email clients have no site context, so a bare href="/client" is
+     * unreadable — core's own mailables hand their links to the templates
+     * already absolute through the same url() helper, and this gives an
+     * operator-typed relative path the same treatment at render time.
+     * http(s):, mailto: and {merge_field} placeholders pass through intact;
+     * without a URL generator (bare container) the path is kept as-is.
+     */
+    public static function renderUrl(string $url): ?string
+    {
+        $url = self::safeUrl($url);
+        if ($url === null) {
+            return null;
+        }
+        if ($url[0] === '/' && ! str_starts_with($url, '//')) {
+            return self::absoluteUrl($url);
+        }
+
+        return $url;
+    }
+
+    /**
+     * Prefix the install root to a site-relative path — the same derivation
+     * core's url() helper makes for every link a mailable builds. Never
+     * throws: an unavailable URL generator (unit tests, CLI) leaves the path
+     * untouched rather than breaking the render.
+     */
+    public static function absoluteUrl(string $path): string
+    {
+        try {
+            if (function_exists('url') && ($app = app()) !== null
+                && $app->bound('url') && url($path) !== null) {
+                return (string) url($path);
+            }
+        } catch (\Throwable) {
+        }
+
+        return $path;
     }
 
     /**

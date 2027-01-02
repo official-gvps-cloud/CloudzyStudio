@@ -189,7 +189,7 @@ class BrandingController
         $currentSiteLogo = trim((string) Setting::get('custom_logo_path', ''));
 
         if ($request->boolean('remove_logo')) {
-            $this->deleteCoreFile((string) Setting::get('custom_logo_path', ''));
+            $this->deleteCoreFile((string) Setting::get('custom_logo_path', ''), 'logo');
             Setting::set('custom_logo_path', '', 'appearance');
             $currentSiteLogo = '';
         }
@@ -214,7 +214,7 @@ class BrandingController
         }
 
         if ($request->boolean('remove_favicon')) {
-            $this->deleteCoreFile((string) Setting::get('custom_favicon_path', ''));
+            $this->deleteCoreFile((string) Setting::get('custom_favicon_path', ''), 'favicon');
             Setting::set('custom_favicon_path', '', 'appearance');
         }
         if ($request->hasFile('favicon')) {
@@ -341,8 +341,17 @@ class BrandingController
      * Delete a core /branding/... file. The stored path is always one this
      * addon or core wrote under public/branding; a path that escapes the
      * folder is refused rather than unlinked.
+     *
+     * The file used to be unlinked with no reference check: a Studio page,
+     * section, saved library item or SEO card reusing the same file would
+     * lose its image. Skip the unlink while any known Studio source still
+     * points at the path (Media's own scan cannot help here — it only knows
+     * branding/cloudzy/ upload paths, while core files live at /branding/).
+     *
+     * @param  string  $path  the stored /branding/... path
+     * @param  string  $field  'logo' or 'favicon' — the Setting key being cleared
      */
-    private function deleteCoreFile(string $path): void
+    private function deleteCoreFile(string $path, string $field = ''): void
     {
         $path = trim($path);
         if ($path === '' || ! str_starts_with($path, '/branding/')) {
@@ -352,8 +361,73 @@ class BrandingController
         $full = public_path('branding/'.$name);
         $realDir = realpath(public_path('branding'));
         $realFile = realpath($full);
-        if ($realDir !== false && $realFile !== false && str_starts_with($realFile, $realDir.DIRECTORY_SEPARATOR) && is_file($realFile)) {
-            @unlink($realFile);
+        if ($realDir === false || $realFile === false
+            || ! str_starts_with($realFile, $realDir.DIRECTORY_SEPARATOR)
+            || ! is_file($realFile)) {
+            return;
         }
+        if ($this->coreFileReferenced($name)) {
+            return;
+        }
+        @unlink($realFile);
+    }
+
+    /**
+     * Whether any known Studio source references a core /branding/<name>
+     * file: the Studio brand block, per-page SEO cards, the homepage and its
+     * libraries/revisions, and published site pages. Checked directly on the
+     * raw string (Media's walker normalises through Branding::safeStoredPath,
+     * which only accepts branding/cloudzy/ paths, so it can never match a
+     * core /branding/ file). Unreadable storage fails closed: keep the file.
+     */
+    private function coreFileReferenced(string $name): bool
+    {
+        try {
+            $sources = [
+                Settings::branding(),
+                Settings::seoAll(),
+                Settings::page(),
+                Settings::pageLibrary(),
+                Settings::sectionLibrary(),
+                Settings::pageRevisions(),
+                \Modules\Addons\CloudzyStudio\Support\SitePages::publishedAll(),
+            ];
+        } catch (\Throwable) {
+            return true;
+        }
+
+        foreach ($sources as $source) {
+            if ($this->containsPath($source, 'branding/'.$name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Recursive raw-path search: a stored value matches when it equals the
+     * path, the /-prefixed form, or any deeper suffix ending in the path
+     * (an uploaded URL like https://host/branding/x.png).
+     */
+    private function containsPath(mixed $value, string $path): bool
+    {
+        if (is_string($value)) {
+            $trimmed = trim(str_replace('\\', '/', $value));
+
+            return $trimmed === $path
+                || $trimmed === '/'.$path
+                || str_ends_with($trimmed, '/'.$path);
+        }
+        if (! is_array($value)) {
+            return false;
+        }
+        foreach ($value as $child) {
+            if ($this->containsPath($child, $path)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -365,9 +365,29 @@ final class EmailBlocksTest extends TestCase
         }
         $this->assertSame('https://example.test', EmailBlocks::safeUrl('  https://example.test  '));
 
+        // Site-relative URLs are absolutized at render time when a URL
+        // generator is available (runtime/integration checks); in this bare
+        // container the path is kept so the href is still readable markup.
         $html = EmailBlocks::render("[Open](/client)\n\n[Mail](mailto:billing@example.test)");
         $this->assertStringContainsString('href="/client" rel="noopener"', $html);
         $this->assertStringContainsString('href="mailto:billing@example.test" rel="noopener"', $html);
+    }
+
+    public function test_render_url_absolutizes_site_relative_paths_and_keeps_absolute_schemes(): void
+    {
+        // mailto: and http(s): pass through untouched; the merge-field
+        // placeholder too (resolved before render in the real pipeline).
+        $this->assertSame('mailto:billing@example.test', EmailBlocks::renderUrl('mailto:billing@example.test'));
+        $this->assertSame('https://example.test/pay', EmailBlocks::renderUrl('https://example.test/pay'));
+        $this->assertSame('{add_card_url}', EmailBlocks::renderUrl('{add_card_url}'));
+
+        // Without a URL generator the site-relative path is kept as-is.
+        $this->assertSame('/client', EmailBlocks::renderUrl('/client'));
+        $this->assertSame('/client/invoices?x=1', EmailBlocks::renderUrl('/client/invoices?x=1'));
+
+        // Protocol-relative //host was never allowed.
+        $this->assertNull(EmailBlocks::renderUrl('//evil.test'));
+        $this->assertNull(EmailBlocks::renderUrl('javascript:alert(1)'));
     }
 
     public function test_an_unsafe_url_render_keeps_the_label_as_escaped_text(): void

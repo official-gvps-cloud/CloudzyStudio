@@ -59,31 +59,68 @@ final class EmailRenderContext
             }
 
             $client = $service->clientFrom($data);
-            $locale = $client->language ?? null;
+            // The language the recipient reads the site in, exactly what core
+            // ApplyEmailTemplate resolves before its own lookup:
+            // Client::siteLocale() (own language when it is switched on, else
+            // the shop's default) with the mailable's locale when no client is
+            // in the data. The raw `language` column is not enough — a client
+            // whose saved code is switched off or blank reads the default.
+            $locale = $client?->siteLocale() ?? self::currentLocale();
 
             // Same locale switch core does before resolving the template and
             // its vars: varsFor() may translate, and the template row is per
             // language, so the captured body must be the one core will use.
-            if ($locale && $locale !== '' && $locale !== app()->getLocale()) {
-                app()->setLocale($locale);
+            // The previous locale is ALWAYS restored: Studio's capture runs
+            // before core's own listener on the same event, and a leaked
+            // locale would leave every later render (queued mail, notifications)
+            // in the recipient's language.
+            $previousLocale = self::currentLocale();
+            try {
+                if ($locale && $locale !== '' && $locale !== $previousLocale) {
+                    self::setLocale($locale);
+                }
+
+                $template = $service->forMailable($mailable, $locale);
+                if (! $template || ! $template->custom || trim((string) $template->message) === '') {
+                    return;
+                }
+
+                $vars = $service->varsFor($data);
+                $vars = is_array($vars) ? $vars : [];
+                $message = (string) $template->message;
+
+                self::$pending = [
+                    'message' => $message,
+                    'vars' => $vars,
+                    'merged' => $service->merge($message, $vars),
+                ];
+            } finally {
+                if (self::currentLocale() !== $previousLocale) {
+                    self::setLocale($previousLocale);
+                }
             }
-
-            $template = $service->forMailable($mailable, $locale);
-            if (! $template || ! $template->custom || trim((string) $template->message) === '') {
-                return;
-            }
-
-            $vars = $service->varsFor($data);
-            $vars = is_array($vars) ? $vars : [];
-            $message = (string) $template->message;
-
-            self::$pending = [
-                'message' => $message,
-                'vars' => $vars,
-                'merged' => $service->merge($message, $vars),
-            ];
         } catch (\Throwable) {
             self::$pending = null;
+        }
+    }
+
+    /** app()->getLocale() that degrades to the config default in a bare
+     *  container (unit tests), never throwing. */
+    private static function currentLocale(): string
+    {
+        try {
+            return (string) app()->getLocale();
+        } catch (\Throwable) {
+            return 'en';
+        }
+    }
+
+    /** app()->setLocale() that ignores a bare container. */
+    private static function setLocale(string $locale): void
+    {
+        try {
+            app()->setLocale($locale);
+        } catch (\Throwable) {
         }
     }
 

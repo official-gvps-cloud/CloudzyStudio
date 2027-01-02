@@ -269,6 +269,8 @@ class LibraryController
                 if (! Settings::importAll($payload)) {
                     return back()->with('error', 'That file is not a valid full Cloudzy Studio configuration export.');
                 }
+            } catch (\DomainException $exception) {
+                return back()->with('error', $exception->getMessage());
             } catch (\Throwable) {
                 return back()->with('error', 'The configuration import could not be saved; no settings were changed.');
             }
@@ -571,6 +573,8 @@ class LibraryController
             if (! Settings::importAll($payload)) {
                 return back()->with('error', 'That file is not a valid full Cloudzy Studio configuration export.');
             }
+        } catch (\DomainException $exception) {
+            return back()->with('error', $exception->getMessage());
         } catch (\Throwable) {
             return back()->with('error', 'The configuration import could not be saved; no settings were changed.');
         }

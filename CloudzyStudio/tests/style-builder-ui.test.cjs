@@ -420,6 +420,94 @@ test('the preview pane fills the viewport with the sticky action cluster', () =>
     assert.match(styleView, /data-cz-preview-url/);
     assert.match(adminCss, /--cza-header-h:\s*56px/);
     assert.match(adminCss, /\.cza-preview\s*\{[^}]*height:\s*calc\(100vh - var\(--cza-header-h\)/);
+    // The guest storefront chip previews the logged-out shell through the
+    // full client layout, next to the auth-shell sign-in chip.
+    assert.match(styleView, /'storefront' => 'Guest storefront'/);
+    assert.match(styleView, /'login' => 'Sign-in'/);
+    assert.match(styleView, /data-page="\{\{ \$page \}\}"/);
+    // The header grows instead of clipping when the tab strip wraps, and
+    // the two-row offsets share the one breakpoint var. The wrap state is
+    // a viewport media query, not a container query: .cza-header is the
+    // query container itself and a container query never styles its own
+    // container, so the released height never applied and the wrapped tab
+    // row clipped inside the 56px bar.
+    assert.match(adminCss, /@media \(max-width: 1294px\)\s*\{[\s\S]*?\.cza-header\s*\{[^}]*height:\s*auto/);
+    assert.match(adminCss, /--cza-header-row2:\s*\d+px/);
+    assert.match(adminCss, /\.cza-builder-bar,\s*\n\s*\.cza-vars-card \.cza-vars__bar,\s*\n\s*\.cza \.cza-mail__list\s*\{/);
+});
+
+/* Top-level blocks of the flat stylesheet, in source order: a rule or
+   at-rule becomes one { prelude, body } entry once its braces balance.
+   admin.css uses no nesting and keeps braces out of comments and content
+   strings, so a running depth is enough to split it (comments are stripped
+   from the captured prelude/body — a leading comment would otherwise ride
+   along inside the prelude). Same-specificity overrides (the responsive
+   preview/header states) only win when they are printed after the rules
+   they must beat, so the test below pins that order instead of trusting
+   it. */
+const cssBlocks = (css) => {
+    const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, ' ');
+    const blocks = [];
+    let depth = 0;
+    let preludeStart = 0;
+    let bodyStart = -1;
+    let prelude = '';
+    for (let i = 0; i < css.length; i++) {
+        const ch = css[i];
+        if (ch === '{') {
+            if (depth === 0) { prelude = css.slice(preludeStart, i); bodyStart = i + 1; }
+            depth++;
+        } else if (ch === '}') {
+            depth--;
+            if (depth === 0) {
+                blocks.push({ start: preludeStart, prelude: strip(prelude).trim(), body: strip(css.slice(bodyStart, i)) });
+                preludeStart = i + 1;
+            }
+        }
+    }
+    assert.ok(depth === 0, 'admin.css braces balance');
+    return blocks;
+};
+
+test('responsive preview and header overrides sit after their same-specificity base rules', () => {
+    const blocks = cssBlocks(adminCss);
+    // The base sticky pane: one top-level `.cza-preview { ... position:
+    // sticky ... }` rule.
+    const previewBase = blocks.find((b) => !b.prelude.startsWith('@')
+        && /\.cza-preview$/.test(b.prelude) && /position:\s*sticky/.test(b.body));
+    // The two-row pane pin (1100-1294px) and the stacked release (<=1099px)
+    // share the base specificity and must be printed after it, or the base
+    // rule beats them and the preview stays sticky on stacked layouts.
+    const twoRowPreview = blocks.find((b) => b.prelude === '@media (min-width: 1100px) and (max-width: 1294px)'
+        && /\.cza-preview\s*\{/.test(b.body));
+    const stackedPreview = blocks.find((b) => b.prelude === '@media (max-width: 1099px)'
+        && /\.cza-preview\s*\{[^}]*position:\s*static/.test(b.body));
+    assert.ok(previewBase, 'base .cza-preview rule found');
+    assert.ok(twoRowPreview, 'two-row .cza-preview override found');
+    assert.ok(stackedPreview, 'stacked .cza-preview override found');
+    assert.ok(twoRowPreview.start > previewBase.start, 'two-row preview override must follow the base rule');
+    assert.ok(stackedPreview.start > previewBase.start, 'stacked preview override must follow the base rule');
+    assert.match(stackedPreview.body, /\.cza-preview\s*\{[^}]*height:\s*auto/);
+    assert.match(stackedPreview.body, /\.cza-preview\s*\{[^}]*min-height:\s*0/);
+    assert.match(stackedPreview.body, /\.cza-preview__frame\s*\{[^}]*min-height:\s*62vh/);
+    assert.match(twoRowPreview.body, /top:\s*calc\(var\(--cza-header-h\) \+ var\(--cza-header-row2\)\)/);
+    assert.match(twoRowPreview.body, /height:\s*calc\(100vh - var\(--cza-header-h\) - var\(--cza-header-row2\) - var\(--cza-space-4\)\)/);
+    // Same for the header: the wrap state (viewport media query, pinned to
+    // the two-row offset height) must follow the base 56px rule, and no
+    // @container block may style .cza-header itself (a container query
+    // cannot style its own container).
+    const headerBase = blocks.find((b) => !b.prelude.startsWith('@')
+        && /\.cza-header$/.test(b.prelude) && /height:\s*var\(--cza-header-h\)/.test(b.body));
+    const headerWrap = blocks.find((b) => b.prelude === '@media (max-width: 1294px)'
+        && /\.cza-header\s*\{[^}]*height:\s*auto/.test(b.body));
+    assert.ok(headerBase, 'base .cza-header rule found');
+    assert.ok(headerWrap, 'viewport media query carries the header wrap state');
+    assert.ok(headerWrap.start > headerBase.start, 'header wrap state must follow the base header rule');
+    assert.match(headerWrap.body, /min-height:\s*calc\(var\(--cza-header-h\) \+ var\(--cza-header-row2\)\)/);
+    assert.match(headerWrap.body, /padding-block:\s*var\(--cza-space-2\)/);
+    assert.match(headerWrap.body, /\.cza-header \.cza-tabs\s*\{[^}]*flex-basis:\s*100%/);
+    assert.ok(!blocks.some((b) => b.prelude.startsWith('@container')
+        && /(^|[;{])\s*\.cza-header\s*\{/.test(b.body)), 'no @container block styles .cza-header itself');
 });
 
 test('the shell header is a sticky single row with light text tabs', () => {
@@ -519,6 +607,85 @@ test('edits reveal the unsaved pill and submitting hides it again', () => {
     // Saving submits the same native form and clears the pill.
     t.form.fire('submit');
     assert.equal(t.pill.hidden, true);
+});
+
+/* Form-ASSOCIATED controls (dark-mode checkbox, import file input) live in
+   the style form's DOM but post to their own forms: they must never mark
+   the style form dirty. */
+test('form-associated controls owned by sibling forms never mark the style form dirty', () => {
+    const t = dirtyPillForm();
+    // The platform exposes `form` as the owning <form> element; the stub
+    // stands in with a truthy non-form value (a sibling form's id).
+    const darkMode = node({ name: 'dark_mode_enabled' }, { name: 'dark_mode_enabled', form: 'cja-darkmode-form' });
+    const importFile = node({ name: 'import_file' }, { name: 'import_file', form: 'cja-import-form' });
+
+    t.form.fire('change', { target: darkMode });
+    t.form.fire('input', { target: darkMode });
+    t.form.fire('change', { target: importFile });
+    assert.equal(t.pill.hidden, true, 'the sibling-form controls do not dirty the style form');
+
+    // A control that posts to the style form itself still dirties it.
+    const owned = node({ name: 'inputs[primary]' }, { name: 'inputs[primary]', form: t.form });
+    t.form.fire('input', { target: owned });
+    assert.equal(t.pill.hidden, false, 'a same-form control dirties the style form');
+    t.form.fire('submit');
+    assert.equal(t.pill.hidden, true);
+});
+
+/* Guest sidebar-only fields react to the EFFECTIVE navigation: a blank
+   guest select inherits the main layout's current value. */
+test('guest sidebar fields disable while the inherited main navigation is topbar', () => {
+    const builds = (mainNavValue, guestNavValue) => {
+        const mainNav = node({ name: 'layout[navigation]' }, { tagName: 'SELECT', name: 'layout[navigation]', value: mainNavValue });
+        const guestNav = node({ name: 'layout[guest_navigation]' }, { tagName: 'SELECT', name: 'layout[guest_navigation]', value: guestNavValue });
+        const mainField = node({ 'data-cz-sidebar-only': '' }, { hasAttribute: k => Object.hasOwn(mainField.attrs, k) });
+        const guestField = node({ 'data-cz-guest-sidebar-only': '' }, { hasAttribute: k => Object.hasOwn(guestField.attrs, k) });
+        const guestMode = node({}, { tagName: 'SELECT' });
+        const mainMode = node({}, { tagName: 'SELECT' });
+        mainField.querySelectorAll = () => [mainMode];
+        guestField.querySelectorAll = () => [guestMode];
+        const form = node({}, {
+            subtree: [mainField, guestField],
+            querySelector: sel => ({
+                'select[name="layout[navigation]"]': mainNav,
+                'select[name="layout[guest_navigation]"]': guestNav
+            })[sel],
+            querySelectorAll: sel => ({
+                '[data-cz-sidebar-only], [data-cz-guest-sidebar-only]': [mainField, guestField]
+            })[sel] || []
+        });
+        const document = {
+            getElementById: id => (id === 'cza-style-form' ? form : null),
+            addEventListener() {},
+            querySelector: () => null,
+            querySelectorAll: () => []
+        };
+        const window = { location: { origin }, addEventListener() {}, setTimeout() { return 0; }, clearTimeout() {} };
+        vm.runInNewContext(source('builder'), { document, window, TextEncoder });
+        return { form, mainNav, guestNav, mainField, guestField, mainMode, guestMode };
+    };
+
+    // Blank guest select + Topbar main: the guest sidebar fields disable.
+    let t = builds('topbar', '');
+    assert.equal(t.guestMode.disabled, true, 'guest mode disabled while inheriting a topbar main');
+    assert.equal(t.mainMode.disabled, true);
+    assert.equal(t.guestField.getAttribute('data-cz-guest-sidebar-only'), 'disabled');
+
+    // Switching the MAIN nav reacts (blank guest select inherits it). The
+    // change listener lives on the form, so the event fires there.
+    t.mainNav.value = 'sidebar';
+    t.form.fire('change', { target: t.mainNav });
+    assert.equal(t.guestMode.disabled, false, 'blank guest select becomes enabled when main goes sidebar');
+
+    // An explicit guest Topbar disables the guest fields even under a
+    // Sidebar main layout.
+    t = builds('sidebar', 'topbar');
+    assert.equal(t.guestMode.disabled, true, 'explicit guest topbar disables guest sidebar fields');
+    assert.equal(t.mainMode.disabled, false, 'the main sidebar fields stay enabled');
+
+    // An explicit guest Sidebar keeps the guest fields enabled.
+    t = builds('topbar', 'sidebar');
+    assert.equal(t.guestMode.disabled, false, 'explicit guest sidebar enables the guest fields');
 });
 
 function groupChipsForm() {

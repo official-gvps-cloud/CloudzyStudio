@@ -72,6 +72,23 @@ final class SitePageSeeds
     }
 
     /**
+     * The company name the shipped About description's :company placeholder
+     * stands for. Core translations carry ':company'; translating them with
+     * no parameters printed the raw token into the seeded draft (and the
+     * preview's description fallback had the same hole). Same source the
+     * About controller passes to the view: CompanyName, then the app name.
+     */
+    public static function companyName(): string
+    {
+        try {
+            return trim((string) \App\Models\Setting::get('CompanyName', ''))
+                ?: trim((string) config('app.name', 'PNLCS'));
+        } catch (\Throwable) {
+            return trim((string) config('app.name', 'PNLCS'));
+        }
+    }
+
+    /**
      * The shipped page's title, for the visible heading and the payload.
      * Translated for the pages that have core translations; the label (which
      * is the document's own English title for legal entries) otherwise.
@@ -94,13 +111,15 @@ final class SitePageSeeds
 
     /**
      * The shipped page's meta description: the core translation when one
-     * exists, else the document metadata carried on the entry.
+     * exists, else the document metadata carried on the entry. Translation
+     * keys carry :company placeholders (the About description), so the
+     * company name is always passed.
      */
     public static function defaultDescription(array $entry): string
     {
         if (($entry['description_key'] ?? '') !== '') {
             try {
-                $translated = __($entry['description_key']);
+                $translated = __($entry['description_key'], ['company' => self::companyName()]);
             } catch (\Throwable) {
                 $translated = '';
             }

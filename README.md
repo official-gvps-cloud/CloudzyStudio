@@ -2,12 +2,13 @@
 
 The admin half of the **Cloudzy** theme for [PNLCS](https://pnlcs.com). Build a palette, design the homepage, manage public pages, edit email templates and save reusable styles.
 
-Version 1.1.0 · Author GVPS · Runs inside PNLCS 1.37+ (reviewed on 1.38.0 and 1.40.0) · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
+Version 1.2.0 · Author GVPS · Targets PNLCS 1.40.x and PHP 8.4+ (1.37+ supported) · Requires the Cloudzy theme for live previews (the Website screen explains when its canvas is unavailable).
 
 ## Requirements
 
-- PNLCS 1.38.x–1.40.x (1.40.0 reviewed; 1.37.x also supported)
-- The **Cloudzy** theme for the live preview (editing works without it; the panel tells you when the theme is inactive)
+- PNLCS 1.40.x (1.40.0 reviewed). Supported range: 1.38.x–1.40.x; 1.37.x also supported.
+- PHP 8.4 or later.
+- The **Cloudzy** theme is required for live previews (editing works without it; the panel tells you when the theme is inactive).
 - No additional database tables. Studio uses `addon_settings` alongside the existing PNLCS settings and email templates.
 
 ## Install
@@ -22,7 +23,7 @@ Version 1.1.0 · Author GVPS · Runs inside PNLCS 1.37+ (reviewed on 1.38.0 and 
 - **Email templates** (`/admin/cloudzy/emails`) — choose a language and an existing PNLCS template. Edit the body as visual blocks (heading, paragraph, button, divider) or as the plain-text markdown source (`## Heading`, blank line = paragraph, `[Label](https://url)` = button, `---` = divider); both views edit the same textarea. Preview with sample merge fields before saving. Changes affect the same records as the PNLCS email editor. A changed body enables custom wording. Every save that changes the subject or body keeps the wording it replaced in the template's History for one-click restore. Reset returns to the built-in body and retains the edited text. Keep merge fields appropriate to the selected message; PNLCS falls back to its original body if a field cannot be resolved. Preview never sends mail.
 - **Style controls** — open the preset dropdown to compare color swatches. Filter variables by label or token name; the light/dark controls switch both the editor and its preview.
 
-- **Style** — the builder. Toolbar: Sidebar/Topbar navigation, side, Sidebar mode (Full/Rail/Collapsed/Dual), density, condensed rhythm, footer and boxed content; the sidebar stays sticky. Quick panel: style preset + brand colours + fonts + radius base + shadow feel, plus a theme-wide background style (Default, None, Contour/Swirl, Aurora, Mesh, Orbs, Grid, Glow, Noise) stored separately from the 56 tokens. Variables panel: per-token exceptions per scheme with "modified" badges and per-token reset. Dark-mode toggle for the client area. Preview: real client pages (dashboard, services, invoice, store, sign-in) with desktop/mobile and light/dark toggles.
+- **Style** — the builder. Toolbar: Sidebar/Topbar navigation, side, Sidebar mode (Full/Rail/Collapsed/Dual), density, condensed rhythm, footer and boxed content; the sidebar stays sticky. Quick panel: style preset + brand colours + fonts + radius base + shadow feel, plus a theme-wide background style (Default, None, Contour/Swirl, Aurora, Mesh, Orbs, Grid, Glow, Noise) stored separately from the 56 tokens. Variables panel: per-token exceptions per scheme with "modified" badges and per-token reset. Dark-mode toggle for the client area. Preview: real client pages (dashboard, services, invoice, store, guest storefront, sign-in) with desktop/mobile and light/dark toggles; **Guest storefront** previews the logged-out layout through the full shell while **Sign-in** remains the auth screen preview.
 - **Website** — a live drag-and-drop canvas homepage builder (sections → columns → widgets). Drag widgets from the palette onto the canvas, reorder sections and widgets, resize columns on a 12-column grid, edit text in place, use the structure tree and inspector, undo/redo, and preview at desktop/tablet/mobile widths. The draft autosaves to a session-bound preview token; **Save homepage** publishes one JSON row in `addon_settings`. History offers revision preview and restore; deleting a revision requires confirmation, and Undo after restore returns to the previously published page as an unpublished draft. An empty/reset document falls back to PNLCS's HomepageSection loop, and the first open can seed from enabled PNLCS sections.
 - The Website starter templates and section presets include live product/domain/app catalogue widgets. Imported section text, promotion prices, testimonials and stats are carried through as configured; blank starter content does not invent prices, testimonials or metrics.
 - **Brand** — Studio identity (name, mark, tagline, logo) plus the PNLCS white-label fields (company name, URL, support email, copyright, remove branding), the site logo and favicon, the Hosting mega-menu promotion editor, and the **footer manager** (description, contact/support emails, website label/URL, copyright override, and Domains/Hosting/Support/GitHub/payment visibility toggles). These write the same core settings the old Appearance tabs did, so the admin bar, emails, invoices and setup checklist keep reading them.
@@ -37,7 +38,37 @@ While the Cloudzy theme is the active theme, Cloudzy Studio **fully replaces** S
 
 - Studio configuration uses JSON rows in core's `addon_settings` (encrypted at rest), keyed `cloudzy_studio.*`. Native brand settings and email templates stay in PNLCS.
 - Every screen runs behind `web + admin.auth + admin.2fa + admin.permission:manage_settings`. Email templates additionally require `manage_email_templates`.
-- Back up `addon_settings` and `email_templates` before resetting Studio or moving installations. The Library export does not include native PNLCS email records.
+- Back up `addon_settings` and `email_templates` before resetting Studio or moving installations. The full Library export covers Studio's configuration rows and template History, but not native PNLCS email records or core white-label/logo settings; see **Backup & recovery** below.
+
+## Backup & recovery
+
+A full export from **Library → Full configuration → Download export** is the backup path for Studio's configuration in `addon_settings`. Keep the exported JSON (`cloudzy-studio-export-<date>.json`) outside the web root.
+
+**Covered by the full export**
+
+- Style and theme-wide background decoration, saved styles, layout (including guest layout overrides), Studio brand identity and logo, Hosting menu promotion, footer manager and per-page SEO.
+- The published homepage document and its History revisions; the saved page and section libraries.
+- Published site pages and legal overrides, including their title/description metadata, plus every page's revision History.
+- Email template History for each core template.
+- The list of referenced uploaded media paths under `branding/cloudzy/` (listed, not embedded).
+
+Full exports are schema-2 JSON. Exports written by older schema-2 builds without these fields remain importable.
+
+**Not included**
+
+- Native PNLCS `email_templates` rows. Studio edits those core records in place, and Reset never deletes them; only Studio's template History is in the export. Back up `email_templates` separately if you also need the current template bodies.
+- Core white-label settings and the PNLCS-wide site logo/favicon. They are written to PNLCS's own settings, not `addon_settings`, so Reset leaves them untouched and the Studio export does not contain them. Back them up separately when moving installations.
+- Media binaries. Uploaded files are not embedded in the JSON; the export only lists referenced `branding/cloudzy/*` paths. Uploaded files are not deleted by Reset and remain on disk under `public/branding/cloudzy` (the core site logo and favicon remain under `public/branding`). Copy those files yourself when moving to another install.
+
+**Recovery procedure (export → Reset → import)**
+
+1. Before changing anything, open **Library** (`/admin/cloudzy/library`) → **Full configuration** → **Download export** and keep the JSON file.
+2. If you are moving to another install, copy your uploaded files into `public/branding/cloudzy/` and any core logo/favicon files into `public/branding/`.
+3. To reset, go to **Library** → **Reset**, type `RESET` and click **Reset everything**. The confirmation names every category it deletes and points at export/recovery. This clears `cloudzy_studio.*` rows in `addon_settings`; it does not delete native PNLCS email templates, core white-label/logo settings, or uploaded files.
+4. To restore, open **Library** → **Full configuration**, choose the exported JSON under **Import configuration** and click **Import configuration**. If the import conflicts with existing saved pages, saved sections or a published homepage, Studio asks you to confirm before replacing them.
+5. Check the restored style, homepage, pages, legal documents, History and email-template History. Restore core `email_templates` rows or white-label/logo settings from your own PNLCS database/file backup if those also need to be recovered.
+
+The Style Builder's own appearance export/import is separate: it covers only the live style, layout and background decoration, not the full Studio configuration.
 
 ## Security notes
 
@@ -46,7 +77,7 @@ While the Cloudzy theme is the active theme, Cloudzy Studio **fully replaces** S
 - The public Studio CSS/JS asset route is registered outside the `web` middleware group, so its `Cache-Control: public` response never carries a session or XSRF cookie. Library export download filenames are reduced to a conservative filename alphabet before they are placed in `Content-Disposition`.
 - The Website screen pins the Remix Icon stylesheet with a Subresource Integrity hash and `crossorigin="anonymous"`.
 - Studio admin screens follow PNLCS 1.40's opt-in dark staff theme (scoped to `html[data-app="admin"][data-theme="dark"]`); the light 1.38/1.40 admin is unchanged.
-- Before deleting media, Studio checks for references in drafts from the current session. Drafts in other sessions are outside this check.
+- Before deleting uploaded media or replacing a brand logo, Studio checks for references in the homepage, saved page/section libraries, homepage History, published site pages, legal overrides, site-page History and drafts from the current session. Removing the core site logo or favicon checks Studio branding, per-page SEO, the homepage and its libraries/revisions, and published site pages. Unreadable storage fails closed (the file is kept). Drafts in other sessions are outside this check.
 
 ## Upgrade from an earlier build
 
@@ -85,13 +116,26 @@ hooks.php                client/admin head/footer assets and Appearance navigati
 
 ## Compatibility
 
+- Targets PNLCS 1.40.x (1.40.0 reviewed) on PHP 8.4 or later; 1.38.x–1.40.x are supported and 1.37.x also works.
 - If Studio is disabled or the Studio homepage is empty, Cloudzy falls back to the enabled PNLCS homepage sections.
 - **SSL Nav Visibility** keeps working with the rebuilt sidebar and the topbar layout (its stylesheet covers both).
-- The theme works without the addon, and the addon works without the theme being active (preview disabled, editing enabled).
+- Cloudzy Studio requires the Cloudzy theme for live previews. The theme works without the addon, and the addon works without the theme being active (preview disabled, editing enabled).
 - Studio only intercepts Appearance while the Cloudzy theme is active and an admin with `manage_settings` is signed in. Switching themes or deactivating the addon restores PNLCS's core Appearance editor and routes.
 - PNLCS 1.40.0 compatibility: Studio follows the new dark staff theme and the stateless asset route no longer mixes session cookies into public caching; the 1.38.0 runtime keeps the same light admin and asset behaviour.
 
 ## Changelog
+
+### 1.2.0 - 2027-01-01
+
+- **Data integrity**: Site page saves, resets and restores are now transactional — a failed write can no longer corrupt or delete revision history, and rollback uses the snapshot ID rather than its label. History rows are pruned by size: the oldest snapshots are trimmed to fit the 300 KB storage row instead of failing the save, and consecutive duplicate snapshots collapse. Per-key locking serializes concurrent admin saves so updates are not lost. The Pages editor now adopts the server-sanitized document after save (dropped widgets and sections appear immediately), disables Save while a save is in flight, keeps edits made during that save dirty, and clears the stuck "Saving…" state when a request fails. The publication indicator reflects empty documents, the Reset button updates without a reload, and the Website builder reports an actionable error when a homepage document is too large to store.
+- **Backup and recovery**: The full configuration export now includes published site pages and legal overrides with their metadata, per-page site-page revision history, homepage History, email-template History and the list of referenced uploaded media. Existing schema-2 exports remain importable. The Reset Everything confirmation names every category it deletes and points to export/recovery, and the README now has a **Backup & recovery** section covering what the export includes and excludes and the export → Reset → import procedure.
+- **Media protection**: Uploaded-image deletion and brand-logo replacement now refuse files referenced by published site pages, legal overrides or site-page History (in addition to the homepage, libraries, branding and drafts). Removing the core site logo or favicon also checks for references, and unreadable storage fails closed by keeping the file.
+- **Appearance (Style Builder)**: Appearance export → import round trips again, so Studio no longer rejects its own exports. Layout values are strictly validated (invalid enums and wrongly typed booleans are rejected instead of silently coerced), partial imports merge with existing values instead of resetting omitted guest overrides, and save, import and read all use the same branding sanitizer.
+- **Guest layouts and previews**: Guest layout controls now reflect the effective navigation (blank inherits the signed-in layout and responds to main-navigation changes), and a new **Guest storefront** preview chip shows navigation, sidebar and footer changes through the full shell; **Sign-in** stays the separate auth preview. A stale `?nav=` value can no longer hijack the preview's audience resolution.
+- **Admin UI**: The Studio header grows when tabs wrap; sticky offsets are corrected for one-row and two-row headers across the preview, builder bar, variables bar and email-template list; stacked-preview and sticky breakpoints are unified; the pinned-preview shadow (`is-stuck`) activates; accordion-to-Variables spacing is restored; unrelated dark-mode and import controls no longer trigger the "Unsaved changes" warning; and the preview iframe minimum height is relaxed for mobile and short viewports.
+- **Pages and rendering**: The legal page registry now matches PNLCS core's `published()` check (respecting `Country=TR` and Turkish legal-form settings), while saved overrides are preserved and reappear automatically when a document returns. The hosting-plans/VPS widgets render real catalogue data on managed pages (About, SSL and mail setup) and in page previews, matching the homepage. Page-editor widget defaults are keyed by widget type instead of being silently lost, the About page seed and admin preview resolve the `:company` placeholder, page preview shows a clear admin message instead of failing when the Cloudzy theme is inactive, and public rendering performs one batched settings query per request instead of about 16 per-key lookups.
+- **Email templates**: Recipient locale resolution now matches PNLCS core (client `siteLocale`, including inactive-language and shop-default fallback, and the app locale when there is no client), and the application locale is always restored after capture. Added `{mailbox_list}`, `{service_end_date}`, `{expiry_reason}`, `{ssl_status}` and `{service_product}` merge fields with preview samples, so the catalogue matches core. Site-relative button links are sent as absolute URLs; separator-only copy-to input no longer errors as "too long"; the message limit is byte-safe for the database (65,000 bytes with multi-byte-safe truncation); unknown stored template types are preserved unless explicitly changed; draft previews honour unsaved type, plaintext and disabled flags; template History prunes by size, warns the admin when a change could not be recorded, and restore remains reversible.
+- **Internal**: A shared storage helper now unifies encrypted chunked JSON and history-budget mechanics across the homepage, site pages and email history, and new contract tests pin Studio to PNLCS core's legal, email, locale and storage contracts.
 
 ### 1.1.0 - 2026-12-30
 

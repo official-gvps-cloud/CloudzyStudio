@@ -2,10 +2,6 @@
 
 namespace Modules\Addons\CloudzyStudio\Support;
 
-use App\Models\AddonSetting;
-use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\DB;
-
 /**
  * Per-template history for the Studio "Emails" screen.
  *
@@ -30,13 +26,7 @@ final class EmailHistory
 
     public const KEY_PREFIX = 'email_history.';
 
-    private const CHUNK_SUFFIX = '.chunk.';
-
-    private const CHUNK_MANIFEST = 'cloudzy-chunked-json-v1';
-
-    private const JSON_CHUNK_BYTES = 30 * 1024;
-
-    private const MAX_ENCRYPTED_VALUE_BYTES = 60000;
+    private const MAX_JSON_CHUNKS = 1200;
 
     /** Largest JSON body accepted for one stored row. */
     public const MAX_ROW_BYTES = 300000;
@@ -157,6 +147,17 @@ final class EmailHistory
      * re-sanitised with the email engine's save-time rules, an identical
      * older snapshot collapses into the new one, and the list is capped at
      * MAX_HISTORY.
+     *
+     * The row must also fit MAX_ROW_BYTES. Count-only capping is not enough:
+     * a few big bodies would exceed the storage limit and the write would
+     * fail wholesale, so when the row is over budget the OLDEST snapshots
+     * are trimmed until it fits — history shrinks instead of silently
+     * refusing to record. A single snapshot that alone exceeds the cap is
+     * the one case nothing may be dropped for: it throws (LengthException)
+     * so the caller can tell the admin the change was not recorded, while
+     * the template save itself still stands.
+     *
+     * @throws \LengthException when one snapshot alone exceeds MAX_ROW_BYTES
      */
     public static function push(int $templateId, string $subject, string $message): void
     {
@@ -177,10 +178,131 @@ final class EmailHistory
             'message' => $message,
         ]);
 
-        self::writeJson(self::KEY_PREFIX.$templateId, [
+        $rows = array_slice($rows, 0, self::MAX_HISTORY);
+        $rows = self::capRows($rows);
+
+        self::writeJson(self::key($templateId), [
             'schema' => self::SCHEMA,
-            'items' => array_slice($rows, 0, self::MAX_HISTORY),
+            'items' => $rows,
         ]);
+    }
+
+    /**
+     * Replace a template's archived history without changing the rows. Unlike
+     * push()/capRows(), restore never prunes a valid snapshot: an invalid or
+     * over-budget import fails so its caller can roll back the whole backup.
+     *
+     * @param array<int, mixed> $snapshots
+     *
+     * @throws \InvalidArgumentException when an archived row is malformed
+     * @throws \LengthException when the full history exceeds the storage cap
+     */
+    public static function restoreSnapshots(int $templateId, array $snapshots): void
+    {
+        if ($templateId < 1 || ! array_is_list($snapshots)) {
+            throw new \InvalidArgumentException('The email history template ID or snapshot list is invalid.');
+        }
+        if (count($snapshots) > self::MAX_HISTORY) {
+            throw new \LengthException('Cloudzy Studio email history for template '.$templateId.' exceeds its '.self::MAX_HISTORY.' snapshot limit.');
+        }
+
+        $items = [];
+        foreach ($snapshots as $index => $snapshot) {
+            if (! is_array($snapshot)
+                || ! is_string($snapshot['id'] ?? null)
+                || preg_match('/^[a-f0-9]{12}$/', $snapshot['id']) !== 1
+                || ! is_string($snapshot['saved_at'] ?? null)
+                || ! is_string($snapshot['subject'] ?? null)
+                || ! is_string($snapshot['message'] ?? null)
+                || EmailTemplates::sanitizeSubject($snapshot['subject']) !== $snapshot['subject']
+                || EmailTemplates::sanitizeMessage($snapshot['message']) !== $snapshot['message']) {
+                throw new \InvalidArgumentException('Email history snapshot '.((int) $index + 1).' for template '.$templateId.' is invalid; no snapshots were imported.');
+            }
+            $items[] = [
+                'id' => $snapshot['id'],
+                'saved_at' => $snapshot['saved_at'],
+                'subject' => $snapshot['subject'],
+                'message' => $snapshot['message'],
+            ];
+        }
+
+        if (self::rowBytes($items) > self::MAX_ROW_BYTES) {
+            throw new \LengthException('Cloudzy Studio email history for template '.$templateId.' exceeds the '.self::MAX_ROW_BYTES.'-byte storage limit; no snapshots were imported.');
+        }
+
+        if ($items === []) {
+            StoredJson::delete(self::ADDON, self::key($templateId), StoredJson::CHUNK_SUFFIX);
+
+            return;
+        }
+
+        self::writeJson(self::key($templateId), ['schema' => self::SCHEMA, 'items' => $items]);
+    }
+
+    /**
+     * Fit a snapshot list into storage: capped at MAX_HISTORY, then trimmed
+     * OLDEST-first while the encoded row would exceed MAX_ROW_BYTES. The
+     * newest snapshot may never be dropped for size — everything it replaced
+     * is already behind it, so losing it would lose exactly the wording the
+     * last save discarded. A single snapshot that alone exceeds the cap is
+     * the one case where nothing may be pruned: it throws (LengthException)
+     * so the caller can tell the admin the change was not recorded.
+     *
+     * @param  array<int, array{id: string, saved_at: string, subject: string, message: string}>  $rows
+     * @return array<int, array{id: string, saved_at: string, subject: string, message: string}>
+     *
+     * @throws \LengthException when one snapshot alone exceeds MAX_ROW_BYTES
+     */
+    public static function capRows(array $rows): array
+    {
+        $rows = array_slice($rows, 0, self::MAX_HISTORY);
+
+        while (count($rows) > 1 && self::rowBytes($rows) > self::MAX_ROW_BYTES) {
+            array_pop($rows);
+        }
+        if (self::rowBytes($rows) > self::MAX_ROW_BYTES) {
+            throw new \LengthException('Cloudzy Studio email history snapshot exceeds its storage limit.');
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Remove exactly one snapshot by id — the rollback for a write that
+     * failed after a snapshot was pushed. Only the snapshot the failed
+     * action created is ever passed here: pre-existing snapshots are never
+     * touched. Returns false when the id no longer exists.
+     */
+    public static function forget(int $templateId, string $id): bool
+    {
+        if (preg_match('/^[a-f0-9]{12}$/', $id) !== 1) {
+            return false;
+        }
+        $rows = self::snapshots($templateId);
+        $kept = array_values(array_filter($rows, fn (array $row): bool => $row['id'] !== $id));
+        if (count($kept) === count($rows)) {
+            return false;
+        }
+
+        self::writeJson(self::key($templateId), ['schema' => self::SCHEMA, 'items' => $kept]);
+
+        return true;
+    }
+
+    /**
+     * The size of the stored JSON body for one list of snapshots — the exact
+     * encoding writeJson() persists, so the pruning in capRows() agrees with
+     * what the writer would refuse.
+     *
+     * @param  array<int, array{id: string, saved_at: string, subject: string, message: string}>  $rows
+     */
+    public static function rowBytes(array $rows): int
+    {
+        return StoredJson::byteLength(
+            ['schema' => self::SCHEMA, 'items' => $rows],
+            self::MAX_JSON_DEPTH,
+            PHP_INT_MAX
+        );
     }
 
     private static function key(int $templateId): string
@@ -193,116 +315,41 @@ final class EmailHistory
     /** @return array<string, mixed> */
     private static function readJson(string $key): array
     {
-        $raw = self::settingValue($key);
-        $decoded = self::decode($raw);
-        if (($decoded['_cloudzy_storage'] ?? null) !== self::CHUNK_MANIFEST) {
-            return $decoded;
-        }
-        $count = $decoded['chunks'] ?? null;
-        $bytes = $decoded['bytes'] ?? null;
-        $hash = $decoded['sha256'] ?? null;
-        if (! is_int($count) || $count < 1 || $count > 1200 || ! is_int($bytes)
-            || $bytes < 1 || $bytes > self::MAX_ROW_BYTES || ! is_string($hash)) {
-            return [];
-        }
-        $json = '';
-        for ($index = 0; $index < $count; $index++) {
-            $chunk = self::settingValue($key.self::CHUNK_SUFFIX.str_pad((string) $index, 4, '0', STR_PAD_LEFT));
-            if (! is_string($chunk)) {
-                return [];
-            }
-            $json .= $chunk;
-            if (strlen($json) > self::MAX_ROW_BYTES) {
-                return [];
-            }
-        }
-        if (strlen($json) !== $bytes || ! hash_equals($hash, hash('sha256', $json))) {
-            return [];
-        }
-
-        return self::decode($json);
+        return StoredJson::readKey(
+            self::ADDON,
+            $key,
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            self::MAX_ROW_BYTES,
+            self::MAX_JSON_CHUNKS,
+            self::MAX_JSON_DEPTH
+        );
     }
 
     /** @param array<string, mixed> $value */
     private static function writeJson(string $key, array $value): void
     {
-        try {
-            $json = json_encode(
-                $value,
-                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
-                self::MAX_JSON_DEPTH
-            );
-        } catch (\JsonException $exception) {
-            throw new \InvalidArgumentException('Cloudzy Studio email history cannot be encoded as bounded JSON.', 0, $exception);
-        }
+        $json = StoredJson::encode(
+            $value,
+            self::MAX_JSON_DEPTH,
+            'Cloudzy Studio email history cannot be encoded as bounded JSON.'
+        );
         if (strlen($json) > self::MAX_ROW_BYTES) {
             throw new \LengthException('Cloudzy Studio email history exceeds its storage limit.');
         }
-        DB::transaction(function () use ($key, $json): void {
-            if (strlen(Crypt::encryptString($json)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
-                self::writeChunkedJson($key, $json);
 
-                return;
-            }
-            AddonSetting::setSetting(self::ADDON, $key, $json);
-            self::deleteChunksForKey($key);
-        });
-    }
-
-    private static function writeChunkedJson(string $key, string $json): void
-    {
-        $chunks = [];
-        for ($offset = 0, $length = strlen($json); $offset < $length;) {
-            $chunk = mb_strcut($json, $offset, self::JSON_CHUNK_BYTES, 'UTF-8');
-            if ($chunk === '') {
-                throw new \LengthException('Cloudzy Studio email history could not be chunked safely.');
-            }
-            if (strlen(Crypt::encryptString($chunk)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
-                throw new \LengthException('Cloudzy Studio email history chunk exceeds the encrypted value limit.');
-            }
-            $chunks[] = $chunk;
-            $offset += strlen($chunk);
-        }
-        $manifest = json_encode([
-            '_cloudzy_storage' => self::CHUNK_MANIFEST,
-            'chunks' => count($chunks),
-            'bytes' => strlen($json),
-            'sha256' => hash('sha256', $json),
-        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        AddonSetting::setSetting(self::ADDON, $key, $manifest);
-        foreach ($chunks as $index => $chunk) {
-            AddonSetting::setSetting(self::ADDON, $key.self::CHUNK_SUFFIX.str_pad((string) $index, 4, '0', STR_PAD_LEFT), $chunk);
-        }
-        self::deleteChunksForKey($key, count($chunks));
-    }
-
-    private static function deleteChunksForKey(string $key, int $keep = 0): void
-    {
-        $prefix = $key.self::CHUNK_SUFFIX;
-        $rows = AddonSetting::where('addon', self::ADDON)
-            ->whereRaw('substr(setting, 1, ?) = ?', [strlen($prefix), $prefix])
-            ->get();
-        foreach ($rows as $row) {
-            if (preg_match('/\.chunk\.(\d+)$/', (string) $row->setting, $match) && (int) $match[1] >= $keep) {
-                $row->delete();
-            }
-        }
-    }
-
-    /** @return mixed */
-    private static function settingValue(string $key)
-    {
-        return AddonSetting::getSetting(self::ADDON, $key);
-    }
-
-    /** @return array<string, mixed> */
-    private static function decode(mixed $raw): array
-    {
-        if (! is_string($raw) || $raw === '') {
-            return [];
-        }
-        $decoded = json_decode($raw, true, self::MAX_JSON_DEPTH);
-
-        return is_array($decoded) ? $decoded : [];
+        StoredJson::write(
+            self::ADDON,
+            $key,
+            $json,
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            StoredJson::CHUNK_BYTES,
+            StoredJson::MAX_ENCRYPTED_BYTES,
+            true,
+            'Cloudzy Studio email history chunk exceeds the encrypted value limit.',
+            'Cloudzy Studio email history could not be chunked safely.',
+            'Cloudzy Studio email history chunk exceeds the encrypted value limit.'
+        );
     }
 }

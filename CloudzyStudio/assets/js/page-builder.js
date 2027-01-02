@@ -49,6 +49,7 @@
     var LAYOUT_COLUMNS = { full: 1, half: 2, thirds: 3, quarters: 4 };
     var LAYOUT_SPANS = { full: [12], half: [6, 6], thirds: [4, 4, 4], quarters: [3, 3, 3, 3] };
     var MAX_PAGE_SECTIONS = 40;
+    var MAX_WIDGETS_PER_COLUMN = 20;
     var state = window.CZPageBuilderState;
     function record(value) { return !!value && typeof value === 'object' && !Array.isArray(value); }
     function readJson(id) {
@@ -184,6 +185,27 @@
         toastTimer = setTimeout(function () { toastEl.classList.remove('is-on'); }, 3200);
     }
 
+    function structureError(message) {
+        showError(message);
+        toast(message, 'error');
+    }
+
+    function columnWidgetCount(column) {
+        return column && Array.isArray(column.widgets) ? column.widgets.length : 0;
+    }
+
+    function mergedWidgetCount(columns, firstIndex) {
+        return columns.slice(firstIndex).reduce(function (count, column) {
+            return count + columnWidgetCount(column);
+        }, 0);
+    }
+
+    function canAddWidgetTo(column) {
+        if (columnWidgetCount(column) < MAX_WIDGETS_PER_COLUMN) { return true; }
+        structureError('A column can contain at most ' + MAX_WIDGETS_PER_COLUMN + ' widgets. Move or remove a widget before adding another; your draft is still here.');
+        return false;
+    }
+
     function ensureColumns(section) {
         var layout = Object.hasOwn(LAYOUT_COLUMNS, section.layout) ? section.layout : 'full';
         section.layout = layout;
@@ -194,8 +216,16 @@
             section.columns.push({ width: spans[section.columns.length] || 12, style: {}, widgets: [] });
         }
         if (section.columns.length > count) {
-            section.columns.splice(count).forEach(function (removed) {
-                section.columns[count - 1].widgets.push.apply(section.columns[count - 1].widgets, removed.widgets);
+            if (mergedWidgetCount(section.columns, count - 1) > MAX_WIDGETS_PER_COLUMN) {
+                return false;
+            }
+            var overflow = section.columns.splice(count);
+            var last = section.columns[count - 1];
+            if (!Array.isArray(last.widgets)) { last.widgets = []; }
+            overflow.forEach(function (removed) {
+                if (Array.isArray(removed && removed.widgets)) {
+                    last.widgets.push.apply(last.widgets, removed.widgets);
+                }
             });
         }
         var balanced = state.validSpans(section.columns.map(function (col) { return col.width; }), count);
@@ -204,6 +234,7 @@
             if (!balanced) { col.width = spans[i]; }
             if (!col.style || typeof col.style !== 'object' || Array.isArray(col.style)) { col.style = {}; }
         });
+        return true;
     }
 
     function defaultProps(type) {
@@ -359,6 +390,7 @@
     function mutate(fn, opts) {
         flushCoalescedHistory();
         fn();
+        showError('');
         pushHistory();
         renderAll();
         markDirty();
@@ -1210,11 +1242,12 @@
             inspectorFields.appendChild(field('Layout', selectInput(section.layout, [
                 ['full', 'Full width'], ['half', 'Two columns'], ['thirds', 'Three columns'], ['quarters', 'Four columns'],
             ], function (v) {
-                var mergedCount = section.columns.slice(LAYOUT_COLUMNS[v] - 1).reduce(function (n, col) {
-                    return n + col.widgets.length;
-                }, 0);
-                if (mergedCount > 20) {
-                    toast('Move widgets first. A column can contain up to 20 widgets.', 'error');
+                var nextCount = LAYOUT_COLUMNS[v];
+                var mergedCount = nextCount < section.columns.length
+                    ? mergedWidgetCount(section.columns, nextCount - 1)
+                    : 0;
+                if (mergedCount > MAX_WIDGETS_PER_COLUMN) {
+                    structureError('Changing this layout would put ' + mergedCount + ' widgets in one column. Move or remove widgets first; the layout and draft are unchanged.');
                     renderInspector();
                     return;
                 }
@@ -1353,7 +1386,7 @@
 
     function duplicateWidget(widgetId) {
         var loc = findWidgetLocation(widgetId);
-        if (!loc) { return; }
+        if (!loc || !canAddWidgetTo(loc.column)) { return; }
         mutate(function () {
             var copy = JSON.parse(JSON.stringify(loc.widget));
             copy.id = uid('w');
@@ -1376,6 +1409,9 @@
         if (!src) { return; }
         var dest = findColumnLocation(to.sectionId, to.columnId);
         if (!dest) { return; }
+        // Reordering inside one column never increases its widget count. A
+        // cross-column move must be rejected before removing from the source.
+        if (src.column !== dest.column && !canAddWidgetTo(dest.column)) { return; }
         mutate(function () {
             var moved = src.column.widgets.splice(src.w, 1)[0];
             var index = typeof to.index === 'number' ? to.index : dest.column.widgets.length;
@@ -1388,16 +1424,23 @@
 
     function addPaletteWidget(widgetType, to) {
         if (!WIDGET_LABELS[widgetType]) { return; }
+        var dest = to ? findColumnLocation(to.sectionId, to.columnId) : null;
+        var createdSection = null;
+        if (!dest) {
+            if (!doc.sections.length) {
+                createdSection = newSection();
+                dest = { section: createdSection, column: createdSection.columns[0], s: 0, c: 0 };
+            } else {
+                var section = doc.sections[doc.sections.length - 1];
+                ensureColumns(section);
+                dest = { section: section, column: section.columns[0], s: doc.sections.length - 1, c: 0 };
+            }
+        }
+        if (!canAddWidgetTo(dest.column)) { return; }
         var widget = newWidget(widgetType);
         mutate(function () {
-            var dest = to ? findColumnLocation(to.sectionId, to.columnId) : null;
-            if (!dest) {
-                if (doc.sections.length === 0) { doc.sections.push(newSection()); }
-                var sec = doc.sections[doc.sections.length - 1];
-                ensureColumns(sec);
-                dest = { section: sec, column: sec.columns[0], s: doc.sections.length - 1, c: 0 };
-            }
-            var index = typeof to.index === 'number' ? to.index : dest.column.widgets.length;
+            if (createdSection) { doc.sections.push(createdSection); }
+            var index = to && typeof to.index === 'number' ? to.index : dest.column.widgets.length;
             dest.column.widgets.splice(Math.max(0, Math.min(index, dest.column.widgets.length)), 0, widget);
             selected = { kind: 'widget', sectionId: dest.section.id, columnId: dest.section.id + '-c' + dest.c, widgetId: widget.id };
         });
@@ -1405,7 +1448,7 @@
 
     function canAddSection() {
         if (doc.sections.length < MAX_PAGE_SECTIONS) { return true; }
-        toast('A homepage can contain up to ' + MAX_PAGE_SECTIONS + ' sections.', 'error');
+        structureError('A homepage can contain at most ' + MAX_PAGE_SECTIONS + ' sections. Remove a section before adding another; your draft is still here.');
         return false;
     }
 
@@ -1466,6 +1509,10 @@
     function duplicateSection(sectionId) {
         var found = findSection(sectionId);
         if (!found || !canAddSection()) { return; }
+        if (found.section.columns.some(function (column) { return columnWidgetCount(column) > MAX_WIDGETS_PER_COLUMN; })) {
+            structureError('This section already has a column over the widget limit. Fix that column before duplicating; your draft is still here.');
+            return;
+        }
         mutate(function () {
             var copy = JSON.parse(JSON.stringify(found.section));
             copy.id = uid('sec');
@@ -1688,18 +1735,23 @@
     });
 
     function addWidgetNearSelection(type) {
-        if (!doc.sections || doc.sections.length === 0) { doc.sections = [newSection()]; }
-        var sIndex = selected && typeof selected.sectionId === 'string'
-            ? (findSection(selected.sectionId) || { index: doc.sections.length - 1 }).index
-            : doc.sections.length - 1;
-        var section = doc.sections[sIndex];
+        if (!WIDGET_LABELS[type]) { return; }
+        var createdSection = null;
+        if (!doc.sections || doc.sections.length === 0) { createdSection = newSection(); }
+        var sectionCount = doc.sections ? doc.sections.length : 0;
+        var sIndex = createdSection ? 0 : (selected && typeof selected.sectionId === 'string'
+            ? (findSection(selected.sectionId) || { index: sectionCount - 1 }).index
+            : sectionCount - 1);
+        var section = createdSection || doc.sections[sIndex];
         ensureColumns(section);
         var cIndex = selected && typeof selected.columnId === 'string'
             ? colIndexFromId(selected.columnId, section)
             : 0;
         if (!section.columns[cIndex]) { cIndex = 0; }
+        if (!canAddWidgetTo(section.columns[cIndex])) { return; }
         var widget = newWidget(type);
         mutate(function () {
+            if (createdSection) { doc.sections.push(createdSection); }
             section.columns[cIndex].widgets.push(widget);
             selected = { kind: 'widget', sectionId: section.id, columnId: section.id + '-c' + cIndex, widgetId: widget.id };
         });
@@ -1725,7 +1777,7 @@
 
     function addWidgetAt(type, sectionId, columnId, index) {
         var loc = findColumnLocation(sectionId, columnId);
-        if (!loc) { return; }
+        if (!loc || !WIDGET_LABELS[type] || !canAddWidgetTo(loc.column)) { return; }
         var widget = newWidget(type);
         mutate(function () {
             var at = Math.max(0, Math.min(typeof index === 'number' ? index : loc.column.widgets.length, loc.column.widgets.length));

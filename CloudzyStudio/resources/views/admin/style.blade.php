@@ -354,7 +354,7 @@
                 <div class="cza-preview" data-cz-preview data-device="desktop">
                     <div class="cza-preview__bar">
                         <div class="cza-preview__pages" data-cz-preview-pages data-base-url="{{ route('cloudzy.admin.style.preview', ['page' => 'dashboard']) }}">
-                            @foreach(['dashboard' => 'Dashboard', 'services' => 'Services', 'invoice' => 'Invoice', 'store' => 'Store', 'login' => 'Sign-in'] as $page => $label)
+                            @foreach(['dashboard' => 'Dashboard', 'services' => 'Services', 'invoice' => 'Invoice', 'store' => 'Store', 'storefront' => 'Guest storefront', 'login' => 'Sign-in'] as $page => $label)
                             <button type="button" data-page="{{ $page }}" @if($loop->first) class="is-active" @endif>{{ $label }}</button>
                             @endforeach
                         </div>
@@ -386,19 +386,23 @@
                         </div>
                     </div>
                     <div class="cza-preview__frame">
+                        {{-- height="420" is only the no-CSS fallback floor; the
+                             stylesheet owns the real sizing (the CSS min-height
+                             must beat this attribute, which it does via
+                             height: 100%). --}}
                         <iframe
                             src="{{ route('cloudzy.admin.style.preview', ['page' => 'dashboard']) }}"
                             title="Style preview"
                             loading="lazy"
                             referrerpolicy="same-origin"
                             data-cz-preview-frame
-                            height="620"
+                            height="420"
                         ></iframe>
                     </div>
                 </div>
                 <p class="cza-note" style="margin-top:10px;">
                     @if($themeActive ?? true)
-                    The preview renders the theme's own classes with your saved style; edits apply live, then Save persists them for the whole client area. The Sign-in page previews the logged-out layout.
+                    The preview renders the theme's own classes with your saved style; edits apply live, then Save persists them for the whole client area. The Guest storefront page previews the logged-out layout through the full shell, and Sign-in previews the logged-out auth screen.
                     @else
                     Activate the Cloudzy theme to preview here — the builder still saves, but the live panel needs the theme.
                     @endif

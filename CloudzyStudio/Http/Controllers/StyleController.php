@@ -197,7 +197,10 @@ class StyleController
         if (! Takeover::active()) {
             abort(404, 'The Cloudzy theme is not active.');
         }
-        $allowed = ['dashboard', 'services', 'invoice', 'store', 'login'];
+        // The storefront chip previews a real client page through the FULL
+        // guest shell (nav/sidebar/footer visible and driven by the Layout
+        // section's guest overrides); login stays the separate auth preview.
+        $allowed = ['dashboard', 'services', 'invoice', 'store', 'login', 'storefront'];
         if (! in_array($page, $allowed, true)) {
             abort(404);
         }
@@ -210,14 +213,21 @@ class StyleController
         // so an unsaved Navigation change re-renders the frame through ?nav=.
         // Everything else keeps flowing through postMessage live. The sign-in
         // page previews the logged-out audience, so the Layout section's
-        // guest overrides show up on the page they apply to.
-        $layout = Settings::layoutFor($page === 'login');
+        // guest overrides show up on the page they apply to. The guest
+        // storefront page resolves the SAME audience — its ?nav= override
+        // only kicks in when explicitly chosen, never on initial load.
+        $forGuest = in_array($page, ['login', 'storefront'], true);
+        $layout = Settings::layoutFor($forGuest);
         $navOverride = $request->query('nav');
         if (is_string($navOverride) && in_array($navOverride, ['sidebar', 'topbar'], true)) {
             $layout['navigation'] = $navOverride;
         }
 
-        return response()->view('cloudzy-preview.'.$page, [
+        // The guest storefront chip renders the existing store page through
+        // the full shell with the guest layout; no theme-side view is needed.
+        $view = $page === 'storefront' ? 'store' : $page;
+
+        return response()->view('cloudzy-preview.'.$view, [
             'czTokens' => $tokens ?? $style['tokens'],
             'czLayoutData' => $layout,
             'czBrand' => Settings::branding(),

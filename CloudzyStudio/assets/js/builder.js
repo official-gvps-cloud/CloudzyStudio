@@ -526,9 +526,10 @@
                 pages.querySelectorAll('button').forEach(function (other) {
                     other.classList.toggle('is-active', other === button);
                 });
-                // The sign-in page previews the logged-out shell, so the
-                // server-side branch uses the guest navigation when set.
-                reloadPreviewShell(collectLayout(activePreviewPage() === 'login').navigation || 'sidebar');
+                // The sign-in and guest storefront pages preview the
+                // logged-out shell, so the server-side branch uses the
+                // guest navigation (inheriting the main one when blank).
+                reloadPreviewShell(collectLayout(previewPageIsGuest()).navigation || 'sidebar');
             });
         });
     }
@@ -556,9 +557,10 @@
             var cb = form.querySelector('input[type="checkbox"][name="layout[' + key + ']"]');
             if (cb) { layout[key] = cb.checked; }
         });
-        // The sign-in page previews the logged-out audience: overlay the
-        // non-empty guest overrides on the main values so the Layout
-        // section's visitor fields show up on the page they apply to.
+        // The sign-in and guest storefront pages preview the logged-out
+        // audience: overlay the non-empty guest overrides on the main values
+        // so the Layout section's visitor fields show up on the pages they
+        // apply to. A blank guest key means "inherit the main value".
         if (forGuest) {
             ['navigation', 'mode', 'footer'].forEach(function (key) {
                 var select = form.querySelector('select[name="layout[guest_' + key + ']"]');
@@ -581,11 +583,17 @@
         return active ? active.getAttribute('data-page') : null;
     }
 
+    // The pages whose shell resolves the logged-out audience: the auth
+    // screen and the guest storefront preview.
+    function previewPageIsGuest() {
+        var page = activePreviewPage();
+        return page === 'login' || page === 'storefront';
+    }
+
     function pushLayout() {
         var win = iframeWindow();
         if (!win) { return; }
-        var forGuest = activePreviewPage() === 'login';
-        win.postMessage({ type: 'cloudzy-layout', layout: collectLayout(forGuest) }, window.location.origin);
+        win.postMessage({ type: 'cloudzy-layout', layout: collectLayout(previewPageIsGuest()) }, window.location.origin);
     }
 
     // Side and Sidebar mode only affect the sidebar shell. Disable them
@@ -595,11 +603,25 @@
     // silently do nothing; a submit listener re-enables them so their
     // saved values still POST.
     function syncSidebarOnlyFields() {
+        // The guest controls react to the EFFECTIVE navigation: a blank
+        // guest select inherits the main layout's current value, so a Topbar
+        // main layout disables the guest sidebar fields too (and stays
+        // reactive when the main navigation changes).
+        var mainNav = form.querySelector('select[name="layout[navigation]"]');
+        var guestNav = form.querySelector('select[name="layout[guest_navigation]"]');
+        var guestSidebarMode = !guestNav || (guestNav.value
+            ? guestNav.value !== 'topbar'
+            : (!mainNav || mainNav.value !== 'topbar'));
         form.querySelectorAll('[data-cz-sidebar-only], [data-cz-guest-sidebar-only]').forEach(function (field) {
             var guest = field.hasAttribute('data-cz-guest-sidebar-only');
-            var navigation = form.querySelector('select[name="layout[' + (guest ? 'guest_' : '') + 'navigation]"]');
-            if (!navigation) { return; }
-            var sidebarMode = navigation.value !== 'topbar';
+            var sidebarMode;
+            if (guest) {
+                sidebarMode = guestSidebarMode;
+            } else {
+                var navigation = form.querySelector('select[name="layout[navigation]"]');
+                if (!navigation) { return; }
+                sidebarMode = navigation.value !== 'topbar';
+            }
             field.querySelectorAll('select').forEach(function (select) {
                 select.disabled = !sidebarMode;
             });
@@ -641,19 +663,33 @@
         decorationField.addEventListener('change', pushDecoration);
     }
 
+    // The guest navigation the preview must show: the guest select's value
+    // when set, otherwise the inherited main navigation (the same rule
+    // Settings::resolveLayout() applies to a blank guest override).
+    function effectiveGuestNavigation() {
+        var guestNav = form.querySelector('select[name="layout[guest_navigation]"]');
+        if (guestNav && guestNav.value) { return guestNav.value; }
+        var mainNav = form.querySelector('select[name="layout[navigation]"]');
+        return mainNav && mainNav.value ? mainNav.value : 'sidebar';
+    }
+
     form.addEventListener('change', function (event) {
         var target = event.target;
-        if (target && target.name) { markDirty(); }
+        if (marksDirty(target)) { markDirty(); }
         if (target && target.name && target.name.indexOf('layout[') === 0) {
             if (target.name === 'layout[navigation]') {
-                reloadPreviewShell(target.value);
+                // A guest page inherits this value while its guest select is
+                // blank, so the reload must use the effective navigation —
+                // not just the newly picked main value.
+                reloadPreviewShell(previewPageIsGuest() ? effectiveGuestNavigation() : target.value);
             } else if (target.name === 'layout[guest_navigation]') {
                 // The shell branch is server-rendered; switching the guest
-                // navigation re-renders the sign-in preview the same way.
+                // navigation re-renders a guest page the same way. A blank
+                // guest select inherits the MAIN navigation, never a
+                // hardcoded sidebar.
                 pushLayout();
-                if (activePreviewPage() === 'login') {
-                    var guestNav = form.querySelector('select[name="layout[guest_navigation]"]');
-                    reloadPreviewShell(guestNav && guestNav.value ? guestNav.value : 'sidebar');
+                if (previewPageIsGuest()) {
+                    reloadPreviewShell(effectiveGuestNavigation());
                 }
             } else {
                 pushLayout();
@@ -664,9 +700,14 @@
 
     /* Any typed edit marks the form dirty (the pill appears); the pill
        hides again on submit, and a full page reload after save/reset
-       clears the state. */
+       clears the state. Form-ASSOCIATED controls (the dark-mode checkbox
+       and the import file input) live inside this form's DOM but post to
+       their own forms, so they never dirty the style form. */
+    function marksDirty(target) {
+        return !!target && !!target.name && (!target.form || target.form === form);
+    }
     form.addEventListener('input', function (event) {
-        if (event.target && event.target.name) { markDirty(); }
+        if (marksDirty(event.target)) { markDirty(); }
     });
 
     /* Submit: only real exceptions are stored as overrides. */
@@ -718,12 +759,22 @@
     // the load listener above reapplies the current value after every reload.
     // The preview pane is position:sticky; shadow it once it pins below the
     // sticky shell header so scrolled content reads as passing under it.
+    // The sticky top is the header's ACTUAL height (it grows a wrapped tab
+    // row on narrow containers), read live from the rendered header.
     if (previewBox) {
+        var header = document.querySelector('.cza-header');
+        var stickyTop = function () {
+            var top = header ? header.getBoundingClientRect().bottom : 0;
+            return top > 0 ? top : 1;
+        };
         var syncStuck = function () {
-            previewBox.classList.toggle('is-stuck', previewBox.getBoundingClientRect().top <= 1);
+            previewBox.classList.toggle('is-stuck', previewBox.getBoundingClientRect().top <= stickyTop() + 1);
         };
         syncStuck();
         window.addEventListener('scroll', syncStuck, { passive: true });
+        if (header && typeof window.ResizeObserver === 'function') {
+            new ResizeObserver(syncStuck).observe(header);
+        }
     }
 
     /* Shadow generator rows: keep the trailing <output> in step with the

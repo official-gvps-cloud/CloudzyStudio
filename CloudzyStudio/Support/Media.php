@@ -435,7 +435,9 @@ final class Media
     }
 
     /**
-     * Check the active homepage, saved pages/sections, revisions, and optionally Studio branding.
+     * Check the active homepage, saved pages/sections, revisions, published
+     * Studio pages (with their history and legal overrides), and optionally
+     * Studio branding.
      */
     public static function isReferenced(string $path, bool $includeStudioBranding = true): bool
     {
@@ -451,6 +453,32 @@ final class Media
             Settings::pageRevisions(),
         ];
         if (self::containsKnownReference($documents, $safe)) {
+            return true;
+        }
+
+        // Published site pages, their per-page history and the legal
+        // overrides are all site_page.* rows only SitePages knows how to
+        // decode (chunked manifests included) — a page-referenced image must
+        // not vanish while the page still shows it.
+        try {
+            $siteDocuments = SitePages::publishedAll();
+            foreach (SitePages::storageKeys() as $siteKey) {
+                // An override can stop being public (for example, a Turkish
+                // legal form after Country changes) without being deleted.
+                // Keep its media protected and its backup recoverable.
+                $stored = SitePages::storedPayload($siteKey);
+                if ($stored !== null) {
+                    $siteDocuments[] = $stored;
+                }
+                foreach (SitePages::historyDocuments($siteKey) as $historyDocument) {
+                    $siteDocuments[] = $historyDocument;
+                }
+            }
+            if (self::containsKnownReference($siteDocuments, $safe)) {
+                return true;
+            }
+        } catch (\Throwable) {
+            // Unreadable site-page storage fails closed: keep the file.
             return true;
         }
 

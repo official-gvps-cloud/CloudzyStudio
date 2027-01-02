@@ -5,8 +5,9 @@ namespace Modules\Addons\CloudzyStudio\Support;
 use App\Models\AddonSetting;
 use App\Services\AddonManager;
 use App\Services\ThemeService;
-use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Everything Cloudzy Studio persists, in core's encrypted addon_settings
@@ -68,11 +69,7 @@ final class Settings
 
     public const MAX_IMPORT_DEPTH = 64;
 
-    private const JSON_CHUNK_BYTES = 30 * 1024;
-
-    private const MAX_ENCRYPTED_VALUE_BYTES = 60000;
-
-    private const CHUNK_MANIFEST = 'cloudzy-chunked-json-v1';
+    private const MAX_JSON_CHUNKS = 1200;
 
     private const KEY_NAV_PROMO = 'nav_promo';
 
@@ -81,9 +78,9 @@ final class Settings
     private const KEY_LEGACY = 'legacy_v1_migrated';
 
     /**
-     * Request-scoped memo of the decrypted addon_settings map. addon_settings
-     * is read whole (one query) and every key read in a request reuses it;
-     * writes invalidate both this memo and the Theme view-model cache.
+     * Request-scoped memo of Settings' decrypted addon_settings map. Large
+     * site-page and email-history families are read through their own bounded
+     * stores; writes invalidate this memo and the Theme view-model cache.
      *
      * @var \WeakMap<object, array<string, mixed>>|null
      */
@@ -119,7 +116,7 @@ final class Settings
             }
         }
         try {
-            $settings = AddonSetting::getForAddon(self::ADDON);
+            $settings = self::settingsMap();
         } catch (\Throwable) {
             $settings = [];
         }
@@ -128,6 +125,28 @@ final class Settings
         }
 
         return $settings;
+    }
+
+    /**
+     * Settings' own JSON map deliberately omits the large page/history families.
+     * SitePages and EmailHistory read those rows through their bounded stores,
+     * so public theme reads never decrypt or materialize email/page histories.
+     *
+     * @return array<string, mixed>
+     */
+    private static function settingsMap(): array
+    {
+        try {
+            $query = AddonSetting::where('addon', self::ADDON);
+            foreach (['site_page.', 'site_page_history.', EmailHistory::KEY_PREFIX] as $prefix) {
+                $query->whereRaw('substr(setting, 1, ?) <> ?', [strlen($prefix), $prefix]);
+            }
+
+            return $query->get()->pluck('value', 'setting')->toArray();
+        } catch (\Throwable) {
+            // Match AddonSetting::getForAddon(): an unmigrated table is empty.
+            return [];
+        }
     }
 
     /**
@@ -538,10 +557,30 @@ final class Settings
             }
         }
 
-        // Layout: only keys the layout whitelist resolves (main + guest).
+        // Layout: only keys the layout whitelist resolves (main + guest), and
+        // every value strictly inside its enum/boolean type. The stored row
+        // carries 'schema' (saveLayout writes it), so schema===SCHEMA is
+        // accepted exactly like validLayoutPayload() does and an export
+        // round-trips through its own import. Invalid values are rejected
+        // here rather than silently coerced at resolve time.
         if (isset($data['layout']) && is_array($data['layout'])) {
+            if (! self::validLayoutPayload($data['layout'])) {
+                return false;
+            }
             foreach (array_keys($data['layout']) as $key) {
-                if (! array_key_exists($key, self::LAYOUT_DEFAULTS)) {
+                // 'schema' is not a LAYOUT_DEFAULTS key: validLayoutPayload()
+                // above already checked it against the current schema.
+                if ($key !== 'schema' && ! array_key_exists($key, self::LAYOUT_DEFAULTS)) {
+                    return false;
+                }
+            }
+            foreach ([
+                'guest_navigation' => ['sidebar', 'topbar'],
+                'guest_mode' => ['full', 'rail', 'collapsed', 'dual'],
+                'guest_footer' => ['standard', 'minimal'],
+            ] as $key => $allowed) {
+                $value = $data['layout'][$key] ?? null;
+                if ($value !== null && ! in_array($value, $allowed, true)) {
                     return false;
                 }
             }
@@ -579,7 +618,10 @@ final class Settings
             );
         }
         if (is_array($payload['layout'] ?? null)) {
-            self::saveLayout($payload['layout']);
+            // Merge over the CURRENT stored layout (importAll semantics): a
+            // partial layout section may not carry the guest_* keys, and
+            // saving it raw would silently reset those overrides to null.
+            self::saveLayout(array_replace(self::layout(), $payload['layout']));
         }
         if (isset($payload['decoration']) && is_string($payload['decoration'])) {
             self::saveDecoration($payload['decoration']);
@@ -886,6 +928,11 @@ final class Settings
      * The freeform homepage document. An empty / missing document means the
      * theme should keep rendering PNLCS's HomepageSection loop.
      *
+     * The public read never throws: a corrupted or incomplete stored row
+     * (a chunk or manifest damaged outside the addon) is treated exactly
+     * like an absent row — the PNLCS default sections render. A staff log
+     * marks the degradation, but no exception reaches the theme.
+     *
      * @return array{schema: int, sections: array<int, array<string, mixed>>}
      */
     public static function page(): array
@@ -893,12 +940,39 @@ final class Settings
         if (! self::addonActive()) {
             return Page::empty();
         }
-        $raw = self::readJson(self::KEY_PAGE);
+        try {
+            $raw = self::readJson(self::KEY_PAGE);
+        } catch (\Throwable $exception) {
+            self::reportUnreadablePage($exception);
+
+            return Page::empty();
+        }
         if ($raw === [] || ! isset($raw['sections'])) {
             return Page::empty();
         }
 
         return Page::sanitize($raw);
+    }
+
+    /**
+     * Staff-visible signal that the stored homepage could not be read and
+     * the public read degraded. Laravel's log is the cheapest channel —
+     * no schema, no user-facing surface — and a corrupt row would otherwise
+     * log on every homepage render, so the report is rate-limited to once
+     * per 30 minutes. Best effort: without a working cache or logger the
+     * degrade above has already answered.
+     */
+    private static function reportUnreadablePage(\Throwable $exception): void
+    {
+        try {
+            if (Cache::add('cloudzy_studio_page_read_degraded', 1, now()->addMinutes(30))) {
+                Log::warning('Cloudzy Studio stored homepage is unreadable and was ignored; the PNLCS default homepage renders instead.', [
+                    'key' => self::KEY_PAGE,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        } catch (\Throwable) {
+        }
     }
 
     /**
@@ -1140,6 +1214,15 @@ final class Settings
     /**
      * Everything an export needs, in one document.
      *
+     * Site-page coverage (schema-2 exports before these keys existed stay
+     * importable — every new key is optional in isValidFullExport):
+     *   site_pages     published site_page.* overrides (title/description + document)
+     *   site_page_history  each page's snapshot list (site_page_history.*)
+     *   page_revisions is the homepage revision list, already part of the document
+     *   email_history  per-template snapshot lists (email_history.*)
+     * Media binaries are not inlined: the referenced branding/cloudzy files
+     * stay outside the JSON, and the import confirm screen names them.
+     *
      * @return array<string, mixed>
      */
     public static function exportAll(): array
@@ -1156,16 +1239,167 @@ final class Settings
             'branding' => self::readJson(self::KEY_BRANDING),
             'seo' => self::readJson(self::KEY_SEO),
             'page' => self::page(),
+            'page_revisions' => self::pageRevisionExport(),
             'page_library' => self::pageLibrary(),
             'section_library' => self::sectionLibrary(),
             'nav_promo' => self::readJson(self::KEY_NAV_PROMO),
             'footer' => self::readJson(self::KEY_FOOTER),
+            'site_pages' => self::sitePageExport(),
+            'site_page_history' => self::sitePageHistoryExport(),
+            'email_history' => self::emailHistoryExport(),
+            'media' => self::mediaExport(),
         ];
     }
 
-    public static function isValidPageExport(array $data): bool
+    /**
+     * Published site pages for the export: every managed key with a stored
+     * override, in its stored (sanitized-on-write) form including title and
+     * description metadata. Read through SitePages so chunked rows decode.
+     */
+    private static function sitePageExport(): array
     {
-        if (! self::payloadWithinLimits($data, self::MAX_IMPORT_BYTES)
+        $out = [];
+        try {
+            foreach (SitePages::storageKeys() as $key) {
+                $payload = SitePages::storedPayload($key);
+                if ($payload !== null) {
+                    $out[$key] = $payload;
+                }
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Per-page snapshot lists for the export, newest first, keyed by page
+     * key. Rows are exported as stored (each with id/at/label/payload).
+     */
+    private static function sitePageHistoryExport(): array
+    {
+        $out = [];
+        try {
+            foreach (SitePages::storageKeys() as $key) {
+                $rows = SitePages::historyEntries($key);
+                if ($rows === []) {
+                    continue;
+                }
+                $out[$key] = $rows;
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Email template history for the export, keyed by template id. The
+     * snapshots carry subject and message wording; the templates themselves
+     * are core rows the reset never touches, so only the history needs to
+     * travel.
+     */
+    private static function emailHistoryExport(): array
+    {
+        $out = [];
+        try {
+            foreach (AddonSetting::where('addon', self::ADDON)
+                ->whereRaw('substr(setting, 1, ?) = ?', [strlen('email_history.'), 'email_history.'])
+                ->pluck('setting') as $setting) {
+                $templateId = (int) substr((string) $setting, strlen('email_history.'));
+                if ($templateId < 1 || isset($out[$templateId])) {
+                    continue;
+                }
+                $snapshots = EmailHistory::snapshots($templateId);
+                if ($snapshots !== []) {
+                    $out[$templateId] = $snapshots;
+                }
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return $out;
+    }
+
+    /**
+     * The homepage revision list as stored (schema-1 rows with id/at/label/
+     * document), so a full backup restores the History popover exactly.
+     * Re-exported through pageRevisions for sanitization consistency.
+     */
+    private static function pageRevisionExport(): array
+    {
+        try {
+            $rows = self::pageRevisions();
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return ['schema' => self::SCHEMA, 'items' => $rows];
+    }
+
+    /**
+     * Referenced uploaded media, listed (not inlined) so the import confirm
+     * screen can tell the admin which branding/cloudzy files a full backup
+     * expects to find in the target install. Full exports stay JSON-only.
+     *
+     * @return array<int, string>
+     */
+    private static function mediaExport(): array
+    {
+        $paths = [];
+        try {
+            foreach ([
+                self::page(),
+                self::pageLibrary(),
+                self::sectionLibrary(),
+                self::pageRevisions(),
+                self::branding(),
+                self::readJson(self::KEY_SEO),
+                self::sitePageExport(),
+                self::sitePageHistoryExport(),
+            ] as $source) {
+                self::collectMediaPaths($source, $paths);
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return array_values(array_unique($paths));
+    }
+
+    /**
+     * Walk a payload for branding/cloudzy/* string values (the same upload
+     * folder Media's library lists) and collect them.
+     *
+     * @param  array<int, string>  $out
+     */
+    private static function collectMediaPaths(mixed $value, array &$out): void
+    {
+        if (is_string($value)) {
+            $candidate = trim(str_replace('\\', '/', $value));
+            if (str_contains($candidate, 'branding/cloudzy/')) {
+                $slash = strrpos($candidate, 'branding/cloudzy/');
+                $path = substr($candidate, (int) $slash);
+                if (preg_match('#^branding/cloudzy/[A-Za-z0-9._-]+$#', $path) === 1) {
+                    $out[] = $path;
+                }
+            }
+
+            return;
+        }
+        if (! is_array($value)) {
+            return;
+        }
+        foreach ($value as $child) {
+            self::collectMediaPaths($child, $out);
+        }
+    }
+
+    public static function isValidPageExport(array $data): bool
+    {        if (! self::payloadWithinLimits($data, self::MAX_IMPORT_BYTES)
             || ($data['addon'] ?? null) !== self::ADDON
             || ($data['kind'] ?? null) !== 'cloudzy-page'
             || ($data['schema'] ?? null) !== 1
@@ -1363,6 +1597,87 @@ final class Settings
                 return false;
             }
         }
+        // Site-page coverage (site_pages, site_page_history, page_revisions,
+        // email_history, media) is OPTIONAL: exports written before the
+        // addon covered pages and email history stay importable. Present
+        // keys must have their documented shapes.
+        foreach (['site_page_history', 'email_history', 'media'] as $key) {
+            if (array_key_exists($key, $data) && ! is_array($data[$key])) {
+                return false;
+            }
+        }
+        if (array_key_exists('page_revisions', $data)
+            && (! is_array($data['page_revisions'])
+                || (array_key_exists('schema', $data['page_revisions']) && $data['page_revisions']['schema'] !== self::SCHEMA)
+                || ! is_array($data['page_revisions']['items'] ?? null))) {
+            return false;
+        }
+        if (array_key_exists('site_pages', $data)) {
+            if (! is_array($data['site_pages'])) {
+                return false;
+            }
+            foreach ($data['site_pages'] as $key => $payload) {
+                if (! is_string($key) || ! SitePages::isStorageKey($key) || trim($key) === '' || mb_strlen($key) > 80 || ! is_array($payload)) {
+                    return false;
+                }
+                if (is_array($payload['document'] ?? null)) {
+                    if (! is_array($payload['document']['sections'] ?? null)
+                        || count($payload['document']['sections']) > 40) {
+                        return false;
+                    }
+                    foreach ($payload['document']['sections'] as $section) {
+                        if (! is_array($section)) {
+                            return false;
+                        }
+                    }
+                } elseif (($payload['document'] ?? null) !== null) {
+                    return false;
+                }
+            }
+        }
+        if (array_key_exists('site_page_history', $data)) {
+            foreach ($data['site_page_history'] as $key => $rows) {
+                if (! is_string($key) || ! SitePages::isStorageKey($key) || trim($key) === '' || mb_strlen($key) > 80 || ! is_array($rows)) {
+                    return false;
+                }
+                foreach ($rows as $row) {
+                    // A null payload records the "no override yet" state and
+                    // is a valid snapshot.
+                    if (! is_array($row) || ! is_string($row['id'] ?? null)) {
+                        return false;
+                    }
+                    if (is_array($row['payload'] ?? null)
+                        && ! is_array($row['payload']['document'] ?? null)) {
+                        return false;
+                    }
+                    if (($row['payload'] ?? null) !== null && ! is_array($row['payload'])) {
+                        return false;
+                    }
+                }
+            }
+        }
+        if (array_key_exists('email_history', $data)) {
+            foreach ($data['email_history'] as $templateId => $snapshots) {
+                if (! is_numeric($templateId) || preg_match('/^[1-9][0-9]*$/', (string) $templateId) !== 1 || (int) $templateId < 1 || ! is_array($snapshots)) {
+                    return false;
+                }
+                foreach ($snapshots as $snapshot) {
+                    if (! is_array($snapshot)
+                        || ! is_string($snapshot['id'] ?? null)
+                        || ! is_string($snapshot['subject'] ?? null)
+                        || ! is_string($snapshot['message'] ?? null)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        if (array_key_exists('media', $data)) {
+            foreach ($data['media'] as $path) {
+                if (! is_string($path) || preg_match('#^branding/cloudzy/[A-Za-z0-9._-]+$#', $path) !== 1) {
+                    return false;
+                }
+            }
+        }
         return true;
     }
 
@@ -1372,7 +1687,8 @@ final class Settings
         if (! self::isValidFullExport($data)) {
             return false;
         }
-        DB::transaction(function () use ($data): void {
+        SitePages::withLockedKeys(self::sitePageLockKeys($data), static function () use ($data): void {
+            DB::transaction(function () use ($data): void {
             $style = $data['style'];
             if ($style !== []) {
                 $current = self::style();
@@ -1423,6 +1739,55 @@ final class Settings
             if (array_key_exists('page', $data)) {
                 self::replacePage($data['page'], 'Saved before configuration import');
             }
+            if (array_key_exists('page_revisions', $data)) {
+                $rows = [];
+                foreach ((array) ($data['page_revisions']['items'] ?? []) as $row) {
+                    if (! is_array($row) || ! is_array($row['document'] ?? null)) {
+                        continue;
+                    }
+                    $rows[] = [
+                        'id' => preg_match('/^[a-f0-9]{12}$/', (string) ($row['id'] ?? '')) === 1
+                            ? (string) $row['id'] : bin2hex(random_bytes(6)),
+                        'at' => is_string($row['at'] ?? null) ? $row['at'] : date('c'),
+                        'label' => mb_substr((string) ($row['label'] ?? 'Saved page'), 0, 60),
+                        'document' => Page::sanitize($row['document']),
+                    ];
+                }
+                self::writeJson(self::KEY_PAGE_REVISIONS, ['schema' => self::SCHEMA, 'items' => array_slice($rows, 0, self::MAX_PAGE_REVISIONS)]);
+            }
+            if (array_key_exists('site_pages', $data)) {
+                foreach ($data['site_pages'] as $pageKey => $payload) {
+                    if (! is_string($pageKey) || ! SitePages::isStorageKey($pageKey) || ! is_array($payload)) {
+                        continue;
+                    }
+                    if (! is_array($payload['document'] ?? null)) {
+                        // A null document records the reset state: drop the override.
+                        SitePages::reset($pageKey);
+                        continue;
+                    }
+                    SitePages::save($pageKey, [
+                        'title' => $payload['title'] ?? '',
+                        'description' => $payload['description'] ?? '',
+                        'document' => $payload['document'],
+                    ]);
+                }
+            }
+            if (array_key_exists('site_page_history', $data)) {
+                foreach ($data['site_page_history'] as $pageKey => $rows) {
+                    if (! is_string($pageKey) || ! SitePages::isStorageKey($pageKey) || ! is_array($rows)) {
+                        continue;
+                    }
+                    self::importSitePageHistory($pageKey, $rows);
+                }
+            }
+            if (array_key_exists('email_history', $data)) {
+                foreach ($data['email_history'] as $templateId => $snapshots) {
+                    if (! is_numeric($templateId) || ! is_array($snapshots)) {
+                        continue;
+                    }
+                    self::importEmailHistory((int) $templateId, $snapshots);
+                }
+            }
             if (array_key_exists('page_library', $data)) {
                 self::writeJson(self::KEY_PAGE_LIBRARY, self::sanitizePageLibraryPayload($data['page_library']) ?? []);
             }
@@ -1444,10 +1809,91 @@ final class Settings
                 $footer = array_key_exists('footer', $rawFooter) ? $rawFooter['footer'] : $rawFooter;
                 self::saveFooter(is_array($footer) ? $footer : []);
             }
+            SitePages::refreshHeldLocks();
+            });
         });
         ThemeService::clearCache();
         self::clearCache();
         return true;
+    }
+
+    /** @return array<int, string> */
+    private static function sitePageLockKeys(array $data): array
+    {
+        $keys = [];
+        foreach (['site_pages', 'site_page_history'] as $section) {
+            $rows = is_array($data[$section] ?? null) ? $data[$section] : [];
+            foreach (array_keys($rows) as $key) {
+                if (is_string($key) && SitePages::isStorageKey($key)) {
+                    $keys[] = $key;
+                }
+            }
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * Restore one site page's snapshot list from an export. Rows are
+     * re-sanitized and re-capped through SitePages::revisions()'s shape;
+     * anything malformed is dropped rather than poisoning the row.
+     *
+     * @param  array<int, mixed>  $rows
+     */
+    private static function importSitePageHistory(string $pageKey, array $rows): void
+    {
+        $items = [];
+        foreach ($rows as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $payload = array_key_exists('payload', $row) && is_array($row['payload'])
+                ? SitePages::sanitize($row['payload'])
+                : null;
+            $items[] = [
+                'id' => preg_match('/^[a-f0-9]{12}$/', (string) ($row['id'] ?? '')) === 1
+                    ? (string) $row['id'] : bin2hex(random_bytes(6)),
+                'at' => is_string($row['at'] ?? null) ? $row['at'] : date('c'),
+                'label' => mb_substr((string) ($row['label'] ?? 'Saved page'), 0, 60),
+                'payload' => $payload,
+            ];
+            if (count($items) >= SitePages::MAX_HISTORY) {
+                break;
+            }
+        }
+        if ($items === []) {
+            return;
+        }
+        SitePages::restoreHistoryItems($pageKey, $items);
+    }
+
+    /**
+     * Restore one template's exact history through EmailHistory's own limits
+     * and chunked writer. Any rejected row/storage failure aborts the enclosing
+     * Settings transaction instead of silently leaving a partial backup.
+     *
+     * @param array<int, mixed> $snapshots
+     */
+    private static function importEmailHistory(int $templateId, array $snapshots): void
+    {
+        if ($templateId < 1) {
+            throw new \DomainException('The email history template ID is invalid; no configuration changes were committed.');
+        }
+        try {
+            EmailHistory::restoreSnapshots($templateId, $snapshots);
+        } catch (\InvalidArgumentException|\LengthException $exception) {
+            throw new \DomainException(
+                'Email history for template #'.$templateId.' could not be restored: '.$exception->getMessage().' No configuration changes were committed.',
+                0,
+                $exception
+            );
+        } catch (\Throwable $exception) {
+            throw new \DomainException(
+                'Email history for template #'.$templateId.' could not be stored; no configuration changes were committed.',
+                0,
+                $exception
+            );
+        }
     }
 
     public static function resetAll(): void
@@ -1472,11 +1918,16 @@ final class Settings
         $style = self::style();
         $presets = Style::presets();
         $modified = count($style['overrides']['light']) + count($style['overrides']['dark']);
+        $settingsReadable = false;
+        try {
+            $settingsReadable = AddonSetting::where('addon', self::ADDON)->exists();
+        } catch (\Throwable) {
+        }
 
         return [
             ['label' => 'Cloudzy theme active', 'ok' => $slug === 'cloudzy', 'detail' => $slug !== '' ? $slug : 'unknown'],
             ['label' => 'Active style', 'ok' => true, 'detail' => ($presets[$style['preset']]['name'] ?? $style['preset']).($modified > 0 ? ' · '.$modified.' token overrides' : '')],
-            ['label' => 'Settings readable', 'ok' => is_array(AddonSetting::getForAddon(self::ADDON)), 'detail' => 'addon_settings'],
+            ['label' => 'Settings readable', 'ok' => $settingsReadable, 'detail' => 'addon_settings'],
             ['label' => 'Target PNLCS release', 'ok' => true, 'detail' => '1.38.x–1.40.x (1.40.0 reviewed; theme declares >=1.37 <2)'],
         ];
     }
@@ -1655,19 +2106,23 @@ final class Settings
      */
     private static function resolveBranding(array $raw): array
     {
-        $text = fn ($value, $max): string => is_scalar($value) ? mb_substr(trim((string) $value), 0, $max) : '';
-        $name = $text($raw['name'] ?? '', 80);
-        $tagline = $text($raw['tagline'] ?? '', 120);
-        $mark = $text($raw['mark'] ?? '', 2);
-        $logo = $text($raw['logo'] ?? '', 500);
+        // One sanitizer for save, import and read: Branding::sanitize() keeps
+        // the four known fields, collapses whitespace, and only stores an
+        // https logo URL or a path inside the upload folder (Brand controller
+        // uploads). The derived first-letter mark and the public logo URL are
+        // layered on top.
+        $clean = Branding::sanitize($raw);
+        $name = $clean['name'];
+        $mark = $clean['mark'];
         if ($mark === '' && $name !== '') {
             $mark = mb_substr($name, 0, 1);
         }
+        $logo = $clean['logo'];
 
         return [
             'name' => $name,
             'mark' => $mark,
-            'tagline' => $tagline,
+            'tagline' => $clean['tagline'],
             'logo' => $logo,
             'logo_url' => $logo !== '' ? Branding::assetUrl($logo) : '',
         ];
@@ -1729,7 +2184,7 @@ final class Settings
      */
     private static function migrateLegacy(): array
     {
-        $all = AddonSetting::getForAddon(self::ADDON);
+        $all = self::settingsMap();
         $rawStyle = self::decode($all[self::KEY_STYLE] ?? null);
         if (($rawStyle['schema'] ?? null) === self::SCHEMA || ($all[self::KEY_LEGACY] ?? null) === '1') {
             return ['style' => $rawStyle ?: []];
@@ -1810,38 +2265,25 @@ final class Settings
     /** @return array<string, mixed> */
     private static function readJson(string $key): array
     {
-        $settings = self::settings();
-        $decoded = self::decode($settings[$key] ?? null);
-        if (($decoded['_cloudzy_storage'] ?? null) !== self::CHUNK_MANIFEST) {
-            return $decoded;
-        }
-        $count = $decoded['chunks'] ?? null;
-        $bytes = $decoded['bytes'] ?? null;
-        $hash = $decoded['sha256'] ?? null;
         $storageLimit = $key === self::KEY_PAGE ? self::MAX_IMPORT_BYTES : self::MAX_LIBRARY_STORAGE_BYTES;
-        if (! is_int($count) || $count < 1 || $count > 1200 || ! is_int($bytes)
-            || $bytes < 1 || $bytes > $storageLimit || ! is_string($hash)) {
-            throw new \RuntimeException('Cloudzy Studio stored document manifest is invalid.');
-        }
-        $json = '';
-        for ($index = 0; $index < $count; $index++) {
-            $chunk = $settings[self::chunkKey($key, $index)] ?? null;
-            if (! is_string($chunk)) {
-                throw new \RuntimeException('Cloudzy Studio stored document is incomplete.');
-            }
-            $json .= $chunk;
-            if (strlen($json) > $storageLimit) {
-                throw new \RuntimeException('Cloudzy Studio stored document exceeds its limit.');
-            }
-        }
-        if (strlen($json) !== $bytes || ! hash_equals($hash, hash('sha256', $json))) {
-            throw new \RuntimeException('Cloudzy Studio stored document failed integrity validation.');
-        }
-        $document = self::decode($json);
-        if ($document === []) {
-            throw new \RuntimeException('Cloudzy Studio stored document is not valid JSON.');
-        }
-        return $document;
+
+        return StoredJson::readFromMap(
+            $key,
+            self::settings(),
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            $storageLimit,
+            self::MAX_JSON_CHUNKS,
+            self::MAX_IMPORT_DEPTH,
+            true,
+            [
+                'manifest' => 'Cloudzy Studio stored document manifest is invalid.',
+                'incomplete' => 'Cloudzy Studio stored document is incomplete.',
+                'exceeds' => 'Cloudzy Studio stored document exceeds its limit.',
+                'integrity' => 'Cloudzy Studio stored document failed integrity validation.',
+                'json' => 'Cloudzy Studio stored document is not valid JSON.',
+            ]
+        );
     }
 
     /** @return array<string, mixed> */
@@ -1857,92 +2299,35 @@ final class Settings
     /** @param array<string, mixed> $value */
     private static function writeJson(string $key, array $value): void
     {
-        try {
-            $json = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR, self::MAX_IMPORT_DEPTH);
-        } catch (\JsonException $exception) {
-            throw new \InvalidArgumentException('Cloudzy Studio data cannot be encoded as bounded JSON.', 0, $exception);
-        }
+        $json = StoredJson::encode($value, self::MAX_IMPORT_DEPTH, 'Cloudzy Studio data cannot be encoded as bounded JSON.');
         $chunkable = in_array($key, [self::KEY_STYLE, self::KEY_STYLES, self::KEY_PAGE, self::KEY_PAGE_REVISIONS, self::KEY_PAGE_LIBRARY, self::KEY_SECTION_LIBRARY], true);
         $storageLimit = $key === self::KEY_PAGE ? self::MAX_IMPORT_BYTES : self::MAX_LIBRARY_STORAGE_BYTES;
         if (strlen($json) > $storageLimit) {
             throw new \LengthException('Cloudzy Studio document exceeds the storage limit.');
         }
-        if ($chunkable && strlen(Crypt::encryptString($json)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
-            self::writeChunkedJson($key, $json);
-            ThemeService::clearCache();
-            self::clearCache();
-            return;
-        }
-        self::assertEncryptedValueFits($json);
-        DB::transaction(function () use ($key, $json): void {
-            AddonSetting::setSetting(self::ADDON, $key, $json);
-            self::deleteChunksForKey($key);
-        });
+
+        StoredJson::write(
+            self::ADDON,
+            $key,
+            $json,
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            StoredJson::CHUNK_BYTES,
+            StoredJson::MAX_ENCRYPTED_BYTES,
+            $chunkable,
+            'Cloudzy Studio value exceeds the encrypted addon_settings TEXT limit.',
+            'Cloudzy Studio document could not be chunked safely.',
+            'Cloudzy Studio value exceeds the encrypted addon_settings TEXT limit.'
+        );
         ThemeService::clearCache();
         self::clearCache();
-    }
-
-    private static function writeChunkedJson(string $key, string $json): void
-    {
-        $chunks = [];
-        for ($offset = 0, $length = strlen($json); $offset < $length;) {
-            $chunk = mb_strcut($json, $offset, self::JSON_CHUNK_BYTES, 'UTF-8');
-            if ($chunk === '') {
-                throw new \LengthException('Cloudzy Studio document could not be chunked safely.');
-            }
-            self::assertEncryptedValueFits($chunk);
-            $chunks[] = $chunk;
-            $offset += strlen($chunk);
-        }
-        $manifest = json_encode([
-            '_cloudzy_storage' => self::CHUNK_MANIFEST,
-            'chunks' => count($chunks),
-            'bytes' => strlen($json),
-            'sha256' => hash('sha256', $json),
-        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        self::assertEncryptedValueFits($manifest);
-        DB::transaction(function () use ($key, $chunks, $manifest): void {
-            AddonSetting::setSetting(self::ADDON, $key, $manifest);
-            foreach ($chunks as $index => $chunk) {
-                AddonSetting::setSetting(self::ADDON, self::chunkKey($key, $index), $chunk);
-            }
-            self::deleteChunksForKey($key, count($chunks));
-        });
     }
 
     private static function deleteJson(string $key): void
     {
-        DB::transaction(function () use ($key): void {
-            AddonSetting::setSetting(self::ADDON, $key, null);
-            self::deleteChunksForKey($key);
-        });
+        StoredJson::delete(self::ADDON, $key, StoredJson::CHUNK_SUFFIX);
         ThemeService::clearCache();
         self::clearCache();
-    }
-
-    private static function deleteChunksForKey(string $key, int $keep = 0): void
-    {
-        $prefix = $key.'.chunk.';
-        $rows = AddonSetting::where('addon', self::ADDON)
-            ->whereRaw('substr(setting, 1, ?) = ?', [strlen($prefix), $prefix])
-            ->get();
-        foreach ($rows as $row) {
-            if (preg_match('/\.chunk\.(\d+)$/', (string) $row->setting, $match) && (int) $match[1] >= $keep) {
-                $row->delete();
-            }
-        }
-    }
-
-    private static function chunkKey(string $key, int $index): string
-    {
-        return $key.'.chunk.'.str_pad((string) $index, 4, '0', STR_PAD_LEFT);
-    }
-
-    private static function assertEncryptedValueFits(string $value): void
-    {
-        if (strlen(Crypt::encryptString($value)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
-            throw new \LengthException('Cloudzy Studio value exceeds the encrypted addon_settings TEXT limit.');
-        }
     }
 
     private static function payloadWithinLimits(array $payload, int $maxBytes): bool

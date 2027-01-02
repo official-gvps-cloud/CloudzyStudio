@@ -3,7 +3,8 @@
 namespace Modules\Addons\CloudzyStudio\Support;
 
 use App\Models\AddonSetting;
-use Illuminate\Support\Facades\Crypt;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -37,19 +38,23 @@ final class SitePages
 
     private const HISTORY_PREFIX = 'site_page_history.';
 
-    private const CHUNK_SUFFIX = '.chunk.';
-
-    private const CHUNK_MANIFEST = 'cloudzy-chunked-json-v1';
-
-    private const JSON_CHUNK_BYTES = 30 * 1024;
-
-    private const MAX_ENCRYPTED_VALUE_BYTES = 60000;
+    private const MAX_JSON_CHUNKS = 1200;
 
     /** Largest JSON body accepted for one stored row (payload or history). */
     public const MAX_ROW_BYTES = 300000;
 
     /** How many per-page snapshots History keeps (newest first). */
     public const MAX_HISTORY = 12;
+
+    /**
+     * Seconds a page's read-modify-write lock may be held. An admin save
+     * decodes one stored row and writes two; anything longer is a stuck
+     * request, and the waiting save then answers instead of hanging.
+     */
+    public const LOCK_TTL = 10;
+
+    /** Longer lease for an all-or-nothing configuration import. */
+    private const IMPORT_LOCK_TTL = 1200;
 
     public const MAX_IMPORT_DEPTH = 64;
 
@@ -58,6 +63,12 @@ final class SitePages
 
     /** @var array<int, string>|null */
     private static ?array $keys = null;
+
+    /** @var array<string, true> Keys protected by a surrounding multi-key import lock. */
+    private static array $heldKeyLocks = [];
+
+    /** @var array<string, object> Active lock leases for the current import. */
+    private static array $heldLocks = [];
 
     /**
      * Request-scoped memo of the published payloads. The theme asks for the
@@ -162,6 +173,63 @@ final class SitePages
     }
 
     /**
+     * Keys that can have stored overrides, including legal slugs currently
+     * hidden by the core Turkish-only publication filter. Storage/export/media
+     * scans use this set; public routing continues to use keys().
+     *
+     * @return array<int, string>
+     */
+    public static function storageKeys(): array
+    {
+        $keys = self::BASE_KEYS;
+        foreach (self::legalEntries(true) as $entry) {
+            $keys[] = $entry['key'];
+        }
+
+        // Keep overrides for a legal slug whose core registry entry was later
+        // removed as well: otherwise a settings change/update could orphan the
+        // only copy of its stored page or revision history.
+        $prefixes = [self::KEY_PREFIX, self::HISTORY_PREFIX];
+        try {
+            $settings = AddonSetting::where('addon', self::ADDON)
+                ->where(static function ($query) use ($prefixes): void {
+                    foreach ($prefixes as $index => $prefix) {
+                        $method = $index === 0 ? 'whereRaw' : 'orWhereRaw';
+                        $query->{$method}('substr(setting, 1, ?) = ?', [strlen($prefix), $prefix]);
+                    }
+                })
+                ->pluck('setting');
+            foreach ($settings as $setting) {
+                $setting = (string) $setting;
+                foreach ($prefixes as $prefix) {
+                    if (! str_starts_with($setting, $prefix)) {
+                        continue;
+                    }
+                    $key = substr($setting, strlen($prefix));
+                    if (preg_match('/^(.*)\.chunk\.[0-9]+$/', $key, $match) === 1) {
+                        $key = $match[1];
+                    }
+                    if (self::isStorageKey($key)) {
+                        $keys[] = $key;
+                    }
+                    break;
+                }
+            }
+        } catch (\Throwable) {
+            // Core registry keys remain available when storage cannot be read.
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    /** A syntactically safe storage key, whether or not core publishes it now. */
+    public static function isStorageKey(string $key): bool
+    {
+        return in_array($key, self::BASE_KEYS, true)
+            || preg_match('/^legal\/[a-z0-9-]{1,40}$/', $key) === 1;
+    }
+
+    /**
      * The route name whose SEO family matches a managed page, or null.
      * The Studio per-page SEO registry (Support/Pages.php) does not list
      * these routes; the override carries its own title/description, so the
@@ -188,7 +256,7 @@ final class SitePages
      *
      * @return array<int, array<string, string>>
      */
-    private static function legalEntries(): array
+    private static function legalEntries(bool $includeUnavailable = false): array
     {
         if (! class_exists(\App\Http\Controllers\LegalController::class)
             || ! class_exists(\App\Support\LegalDocuments::class)) {
@@ -204,6 +272,22 @@ final class SitePages
         }
         if (! is_array($documents)) {
             return [];
+        }
+        if (! $includeUnavailable) {
+            // Core serves a slug through LegalController::published(), which
+            // drops the tr_only statutory forms unless the shop's country is
+            // Turkey or TurkishLegalForms is switched on. Public registry keys
+            // must use the same filter; storage scans deliberately do not.
+            $turkish = false;
+            try {
+                $turkish = strtoupper(trim((string) \App\Models\Setting::get('Country', ''))) === 'TR'
+                    || (string) \App\Models\Setting::get('TurkishLegalForms', '0') === '1';
+            } catch (\Throwable) {
+                // Settings unreadable (bare container): core's own published()
+                // would throw too, so keep the full list rather than guessing.
+                $turkish = true;
+            }
+            $documents = array_filter($documents, static fn (array $meta): bool => empty($meta['tr_only']) || $turkish);
         }
 
         $out = [];
@@ -336,8 +420,21 @@ final class SitePages
         }
         $out = [];
         try {
+            // Fetch only site_page.* rows and their chunks in one query. The
+            // broader addon map contains email and site-page histories, which
+            // public reads never need to decrypt or materialize.
+            $rawMap = AddonSetting::where('addon', self::ADDON)
+                ->whereRaw('substr(setting, 1, ?) = ?', [strlen(self::KEY_PREFIX), self::KEY_PREFIX])
+                ->get()
+                ->pluck('value', 'setting')
+                ->toArray();
             foreach (self::keys() as $key) {
-                $payload = self::decodePayload(self::readJson(self::KEY_PREFIX.$key));
+                try {
+                    $decoded = self::readJsonFromMap(self::KEY_PREFIX.$key, is_array($rawMap) ? $rawMap : []);
+                } catch (\Throwable) {
+                    continue;
+                }
+                $payload = self::decodePayload($decoded);
                 if ($payload !== null) {
                     $out[$key] = $payload;
                 }
@@ -380,28 +477,27 @@ final class SitePages
     /**
      * Publish a page override. The outgoing state — including "no override
      * yet" — is preserved in History first, exactly like the homepage save
-     * does, so every publish stays reversible.
+     * does, so every publish stays reversible. The history push and the page
+     * write share one DB transaction (the Settings::replacePage pattern), so
+     * a failed write can never leave a dangling snapshot: the insert rolls
+     * back with it.
      *
      * @param  array<string, mixed>  $payload
      * @return array{title: string, description: string, document: array<string, mixed>, updated_at: string}
      */
     public static function save(string $key, array $payload): array
     {
-        if (! self::isValidKey($key)) {
+        if (! self::isStorageKey($key)) {
             throw new \InvalidArgumentException('Unknown page.');
         }
         $payload = self::sanitize($payload);
-        self::pushHistory($key, self::storedPayload($key), 'Before save');
-
-        $row = $payload + ['schema' => self::SCHEMA, 'updated_at' => date('c')];
-        try {
-            self::writeJson(self::KEY_PREFIX.$key, $row);
-        } catch (\LengthException $exception) {
-            // Roll the history push back conceptually: drop the snapshot this
-            // save created so a failed save leaves no dangling entry.
-            self::popHistory($key, 'Before save');
-            throw $exception;
-        }
+        self::withKeyLock($key, static function () use ($key, $payload): void {
+            DB::transaction(static function () use ($key, $payload): void {
+                self::pushHistory($key, self::storedPayload($key), 'Before save');
+                $row = $payload + ['schema' => self::SCHEMA, 'updated_at' => date('c')];
+                self::writeJson(self::KEY_PREFIX.$key, $row);
+            });
+        });
         self::clearCache();
 
         return $payload;
@@ -410,15 +506,20 @@ final class SitePages
     /**
      * Drop a page override so the shipped PNLCS page renders again. The
      * dropped document is preserved in History (and the absence itself is
-     * recorded as a restorable state), so Reset is reversible.
+     * recorded as a restorable state), so Reset is reversible. One
+     * transaction covers the snapshot and the delete.
      */
     public static function reset(string $key): void
     {
-        if (! self::isValidKey($key)) {
+        if (! self::isStorageKey($key)) {
             throw new \InvalidArgumentException('Unknown page.');
         }
-        self::pushHistory($key, self::storedPayload($key), 'Before reset');
-        self::deleteJson(self::KEY_PREFIX.$key);
+        self::withKeyLock($key, static function () use ($key): void {
+            DB::transaction(static function () use ($key): void {
+                self::pushHistory($key, self::storedPayload($key), 'Before reset');
+                self::deleteJson(self::KEY_PREFIX.$key);
+            });
+        });
         self::clearCache();
     }
 
@@ -431,7 +532,7 @@ final class SitePages
      */
     public static function storedPayload(string $key): ?array
     {
-        if (! self::isValidKey($key)) {
+        if (! self::isStorageKey($key)) {
             return null;
         }
         try {
@@ -462,10 +563,84 @@ final class SitePages
     }
 
     /**
+     * The stored payloads of a page's history, for media reference scans.
+     * Read through SitePages (not raw rows) so chunked manifests decode; the
+     * page's current payload is already part of publishedAll(). Unreadable
+     * storage answers nothing — Media's caller treats that as "keep the
+     * file".
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function historyDocuments(string $key): array
+    {
+        $out = [];
+        foreach (self::historyEntries($key) as $row) {
+            if (is_array($row['payload'])) {
+                $out[] = $row['payload'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Full history rows (id/at/label/payload, newest first) for the
+     * configuration export; revisions() is the editor's lighter projection
+     * and drops the payloads the backup needs.
+     *
+     * @return array<int, array{id: string, at: string, label: string, payload: array<string, mixed>|null}>
+     */
+    public static function historyEntries(string $key): array
+    {
+        return self::historyRows($key);
+    }
+
+    /**
+     * Replace a page's whole history list with restored rows (configuration
+     * import). Rows arrive in SitePages::revisions()'s shape already
+     * sanitized by the importer; ids and timestamps survive the round trip.
+     * Throws when storage is unusable so the import can leave the existing
+     * history intact.
+     *
+     * @param  array<int, array{id: string, at: string, label: string, payload: array<string, mixed>}>  $items
+     */
+    public static function restoreHistoryItems(string $key, array $items): void
+    {
+        if (! self::isStorageKey($key)) {
+            throw new \InvalidArgumentException('Unknown page.');
+        }
+        $rows = [];
+        foreach ($items as $row) {
+            if (! is_array($row) || ! is_string($row['id'] ?? null)) {
+                continue;
+            }
+            $rows[] = [
+                'id' => preg_match('/^[a-f0-9]{12}$/', $row['id']) === 1 ? $row['id'] : bin2hex(random_bytes(6)),
+                'at' => is_string($row['at'] ?? null) ? $row['at'] : date('c'),
+                'label' => mb_substr(is_string($row['label'] ?? null) ? $row['label'] : 'Saved page', 0, 60),
+                'payload' => is_array($row['payload'] ?? null) ? self::sanitize($row['payload']) : null,
+            ];
+            if (count($rows) >= self::MAX_HISTORY) {
+                break;
+            }
+        }
+        if ($rows === []) {
+            return;
+        }
+        self::withKeyLock($key, static function () use ($key, $rows): void {
+            DB::transaction(static function () use ($key, $rows): void {
+                self::writeJson(self::HISTORY_PREFIX.$key, ['schema' => self::SCHEMA, 'items' => $rows]);
+            });
+        });
+        self::clearCache();
+    }
+
+    /**
      * Restore one snapshot as the current override. A snapshot of the
      * "no override" state re-applies the reset (drops the override again).
      * The state being replaced is pushed to History first, so the action
-     * itself is reversible.
+     * itself is reversible. One transaction covers the snapshot and the
+     * restore write.
      *
      * @return array<string, mixed>|null the restored payload (null = default page restored)
      */
@@ -481,14 +656,17 @@ final class SitePages
         if ($target === null) {
             throw new \InvalidArgumentException('That revision no longer exists.');
         }
-        self::pushHistory($key, self::storedPayload($key), 'Before restore');
-        if ($target['payload'] === null) {
-            self::deleteJson(self::KEY_PREFIX.$key);
-            self::clearCache();
+        self::withKeyLock($key, static function () use ($key, $target): void {
+            DB::transaction(static function () use ($key, $target): void {
+                self::pushHistory($key, self::storedPayload($key), 'Before restore');
+                if ($target['payload'] === null) {
+                    self::deleteJson(self::KEY_PREFIX.$key);
 
-            return null;
-        }
-        self::writeJson(self::KEY_PREFIX.$key, $target['payload'] + ['schema' => self::SCHEMA, 'updated_at' => date('c')]);
+                    return;
+                }
+                self::writeJson(self::KEY_PREFIX.$key, $target['payload'] + ['schema' => self::SCHEMA, 'updated_at' => date('c')]);
+            });
+        });
         self::clearCache();
 
         return $target['payload'];
@@ -496,14 +674,23 @@ final class SitePages
 
     public static function deleteRevision(string $key, string $id): bool
     {
-        $rows = self::historyRows($key);
-        $kept = array_values(array_filter($rows, static fn (array $row): bool => $row['id'] !== $id));
-        if (count($kept) === count($rows)) {
-            return false;
-        }
-        self::writeJson(self::HISTORY_PREFIX.$key, ['schema' => self::SCHEMA, 'items' => $kept]);
+        $deleted = self::withKeyLock($key, static function () use ($key, $id): bool {
+            return DB::transaction(static function () use ($key, $id): bool {
+                $rows = self::historyRows($key);
+                $kept = array_values(array_filter($rows, static fn (array $row): bool => $row['id'] !== $id));
+                if (count($kept) === count($rows)) {
+                    return false;
+                }
+                self::writeJson(self::HISTORY_PREFIX.$key, ['schema' => self::SCHEMA, 'items' => $kept]);
 
-        return true;
+                return true;
+            });
+        });
+        if ($deleted) {
+            self::clearCache();
+        }
+
+        return $deleted;
     }
 
     /**
@@ -511,7 +698,7 @@ final class SitePages
      */
     private static function historyRows(string $key): array
     {
-        if (! self::isValidKey($key)) {
+        if (! self::isStorageKey($key)) {
             return [];
         }
         try {
@@ -541,41 +728,204 @@ final class SitePages
 
     /**
      * Snapshot the current state at the top of the page's history. Newest
-     * first, identical consecutive states collapse, capped.
+     * first, identical states collapse (compared on the sanitized form of
+     * both sides, so an incoming payload equals a stored one even though
+     * only the stored row carries an updated_at), capped.
+     *
+     * A snapshot row lives in the same 300 000-byte cell as the page, so an
+     * over-sized row is pruned instead of rejected: the OLDEST snapshots are
+     * dropped until the new one fits. Only a single snapshot that alone
+     * exceeds MAX_ROW_BYTES throws — that is a real storage failure, not a
+     * fullness the page can recover from.
+     *
+     * Callers run this inside their DB transaction; the returned row id is
+     * not needed for rollback (the transaction rolls the insert back) but
+     * the "did the push actually write" answer matters to tests.
      *
      * @param  array<string, mixed>|null  $payload
+     * @return string|null the inserted snapshot's id, null when nothing was written
      */
-    private static function pushHistory(string $key, ?array $payload, string $label): void
+    private static function pushHistory(string $key, ?array $payload, string $label): ?string
     {
+        $payload = $payload === null ? null : self::sanitize($payload);
         $rows = self::historyRows($key);
-        $encoded = $payload === null ? 'null' : json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $incoming = self::encodedPayload($payload);
+        // Identical states collapse: drop the stored twin so the new
+        // snapshot replaces it instead of stacking a duplicate.
         foreach ($rows as $index => $row) {
-            $rowJson = $row['payload'] === null ? 'null' : json_encode($row['payload'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            if ($rowJson === $encoded) {
+            if (self::encodedPayload($row['payload']) === $incoming) {
                 array_splice($rows, $index, 1);
                 break;
             }
         }
-        array_unshift($rows, [
+        $rows = array_slice($rows, 0, self::MAX_HISTORY - 1);
+        $newRow = [
             'id' => bin2hex(random_bytes(6)),
             'at' => date('c'),
             'label' => mb_substr($label, 0, 60),
-            'payload' => $payload === null ? null : self::sanitize($payload),
-        ]);
-        self::writeJson(self::HISTORY_PREFIX.$key, ['schema' => self::SCHEMA, 'items' => array_slice($rows, 0, self::MAX_HISTORY)]);
+            'payload' => $payload,
+        ];
+        // Size-aware pruning: one history cell, MAX_ROW_BYTES total. Keep
+        // dropping the oldest snapshots while the newest still overflows;
+        // a lone snapshot above the cap is a genuine failure.
+        $attempt = [$newRow, ...$rows];
+        while (count($attempt) > 1 && self::historyBytes($attempt) > self::MAX_ROW_BYTES) {
+            array_pop($attempt);
+        }
+        if (self::historyBytes($attempt) > self::MAX_ROW_BYTES) {
+            throw new \LengthException('The page snapshot exceeds the '.self::MAX_ROW_BYTES.'-byte storage limit. Shorten the page content.');
+        }
+        self::writeJson(self::HISTORY_PREFIX.$key, ['schema' => self::SCHEMA, 'items' => $attempt]);
+
+        return $newRow['id'];
     }
 
     /**
-     * Remove the snapshot a failed write created, so a save that could not
-     * be stored leaves the history exactly as it was.
+     * The canonical comparison/size form of a snapshot payload. sanitize()
+     * on both sides removes the stored/passed asymmetry that let duplicate
+     * detection miss every real match.
+     *
+     * @param  array<string, mixed>|null  $payload
      */
-    private static function popHistory(string $key, string $label): void
+    private static function encodedPayload(?array $payload): string
     {
-        foreach (self::historyRows($key) as $row) {
-            if ($row['label'] === $label) {
-                self::deleteRevision($key, $row['id']);
+        return $payload === null
+            ? 'null'
+            : (string) json_encode(self::sanitize($payload), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
 
-                return;
+    /** Total JSON size a history list occupies in its storage row. */
+    private static function historyBytes(array $rows): int
+    {
+        // Unencodable content reports one byte beyond the row budget, so the
+        // same oldest-first pruning / single-row failure policy still applies.
+        return StoredJson::byteLength(
+            ['schema' => self::SCHEMA, 'items' => $rows],
+            self::MAX_IMPORT_DEPTH,
+            self::MAX_ROW_BYTES + 1
+        );
+    }
+
+    /**
+     * Acquire every affected page lock in stable key order before an import
+     * opens its transaction. The same page lock protects both the page row and
+     * its history row, and it remains owned until the callback has committed.
+     * Lock failures are closed: the callback is never run without a lock.
+     *
+     * @template TReturn
+     * @param array<int, string> $keys
+     * @param callable(): TReturn $callback
+     * @return TReturn
+     */
+    public static function withLockedKeys(array $keys, callable $callback)
+    {
+        foreach ($keys as $key) {
+            if (! is_string($key) || ! self::isStorageKey($key)) {
+                throw new \DomainException('The configuration import contains an invalid site-page lock key; no settings were changed.');
+            }
+        }
+        $keys = array_values(array_unique($keys));
+        sort($keys, SORT_STRING);
+        $previousHeld = self::$heldKeyLocks;
+        $previousLocks = self::$heldLocks;
+        $toAcquire = array_values(array_filter($keys, static fn (string $key): bool => ! isset(self::$heldKeyLocks[$key])));
+        if ($previousHeld !== [] && $toAcquire !== []) {
+            $heldKeys = array_keys($previousHeld);
+            sort($heldKeys, SORT_STRING);
+            if ($toAcquire[0] < $heldKeys[count($heldKeys) - 1]) {
+                throw new \DomainException('The configuration import requested site-page locks out of order; no settings were changed.');
+            }
+        }
+
+        $locks = [];
+        try {
+            foreach ($toAcquire as $key) {
+                $name = 'cloudzy_studio:site_page_lock.'.md5($key);
+                try {
+                    // The longer lease covers the full bounded import while
+                    // retaining expiry recovery if the PHP process dies.
+                    $lock = Cache::lock($name, self::IMPORT_LOCK_TTL);
+                    $lock->block(self::LOCK_TTL);
+                } catch (LockTimeoutException $exception) {
+                    throw new \DomainException('Another update to page "'.$key.'" is still being saved; retry the configuration import.', 0, $exception);
+                } catch (\Throwable $exception) {
+                    throw new \DomainException('Could not safely lock page "'.$key.'"; no configuration changes were made.', 0, $exception);
+                }
+                $locks[] = $lock;
+                self::$heldKeyLocks[$key] = true;
+                self::$heldLocks[$key] = $lock;
+            }
+
+            return $callback();
+        } finally {
+            foreach (array_reverse($locks) as $lock) {
+                try {
+                    $lock->release();
+                } catch (\Throwable) {
+                }
+            }
+            self::$heldKeyLocks = $previousHeld;
+            self::$heldLocks = $previousLocks;
+        }
+    }
+
+    /**
+     * Renew every lock held by a surrounding import. If a store cannot renew
+     * an owned lease, the open transaction must fail before it can commit.
+     */
+    public static function refreshHeldLocks(): void
+    {
+        foreach (self::$heldLocks as $key => $lock) {
+            try {
+                if (! method_exists($lock, 'refresh') || ! $lock->refresh(self::IMPORT_LOCK_TTL)) {
+                    throw new \RuntimeException('The lock lease is no longer owned.');
+                }
+            } catch (\Throwable $exception) {
+                throw new \DomainException('Could not renew the lock for page "'.$key.'"; no configuration changes were committed.', 0, $exception);
+            }
+        }
+    }
+
+    /**
+     * Serialize a page/history read-modify-write cycle behind the same lock
+     * used by all-page imports. Lock errors must never become an unprotected
+     * write.
+     *
+     * @template TReturn
+     * @param callable(): TReturn $callback
+     * @return TReturn
+     */
+    private static function withKeyLock(string $key, callable $callback)
+    {
+        if (isset(self::$heldKeyLocks[$key])) {
+            self::refreshHeldLocks();
+
+            return $callback();
+        }
+
+        try {
+            $lock = Cache::lock('cloudzy_studio:site_page_lock.'.md5($key), self::LOCK_TTL);
+        } catch (\Throwable $exception) {
+            throw new \RuntimeException('Could not safely lock page "'.$key.'"; no changes were made.', 0, $exception);
+        }
+        $acquired = false;
+        try {
+            try {
+                $lock->block(self::LOCK_TTL);
+                $acquired = true;
+            } catch (LockTimeoutException $exception) {
+                throw new \RuntimeException('Another update to page "'.$key.'" is still being saved; retry in a moment.', 0, $exception);
+            } catch (\Throwable $exception) {
+                throw new \RuntimeException('Could not safely lock page "'.$key.'"; no changes were made.', 0, $exception);
+            }
+
+            return $callback();
+        } finally {
+            if ($acquired) {
+                try {
+                    $lock->release();
+                } catch (\Throwable) {
+                }
             }
         }
     }
@@ -638,120 +988,65 @@ final class SitePages
     /** @return array<string, mixed> */
     private static function readJson(string $key): array
     {
-        $raw = self::settingValue($key);
-        $decoded = self::decode($raw);
-        if (($decoded['_cloudzy_storage'] ?? null) !== self::CHUNK_MANIFEST) {
-            return $decoded;
-        }
-        $count = $decoded['chunks'] ?? null;
-        $bytes = $decoded['bytes'] ?? null;
-        $hash = $decoded['sha256'] ?? null;
-        if (! is_int($count) || $count < 1 || $count > 1200 || ! is_int($bytes)
-            || $bytes < 1 || $bytes > self::MAX_ROW_BYTES || ! is_string($hash)) {
-            return [];
-        }
-        $json = '';
-        for ($index = 0; $index < $count; $index++) {
-            $chunk = self::settingValue($key.self::CHUNK_SUFFIX.str_pad((string) $index, 4, '0', STR_PAD_LEFT));
-            if (! is_string($chunk)) {
-                return [];
-            }
-            $json .= $chunk;
-            if (strlen($json) > self::MAX_ROW_BYTES) {
-                return [];
-            }
-        }
-        if (strlen($json) !== $bytes || ! hash_equals($hash, hash('sha256', $json))) {
-            return [];
-        }
+        return StoredJson::readKey(
+            self::ADDON,
+            $key,
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            self::MAX_ROW_BYTES,
+            self::MAX_JSON_CHUNKS,
+            self::MAX_IMPORT_DEPTH
+        );
+    }
 
-        return self::decode($json);
+    /**
+     * Decode a stored row from an already-fetched settings map: the batched
+     * publishedAll() read passes the whole decrypted addon map so public
+     * requests cost one query; the per-key read passes the row plus its
+     * chunk rows. A manifest whose chunks are missing answers an empty
+     * (absent) row.
+     *
+     * @param  array<string, mixed>  $map
+     * @return array<string, mixed>
+     */
+    private static function readJsonFromMap(string $key, array $map): array
+    {
+        return StoredJson::readFromMap(
+            $key,
+            $map,
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            self::MAX_ROW_BYTES,
+            self::MAX_JSON_CHUNKS,
+            self::MAX_IMPORT_DEPTH
+        );
     }
 
     /** @param array<string, mixed> $value */
     private static function writeJson(string $key, array $value): void
     {
-        try {
-            $json = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR, self::MAX_IMPORT_DEPTH);
-        } catch (\JsonException $exception) {
-            throw new \InvalidArgumentException('Cloudzy Studio page cannot be encoded as bounded JSON.', 0, $exception);
-        }
+        $json = StoredJson::encode($value, self::MAX_IMPORT_DEPTH, 'Cloudzy Studio page cannot be encoded as bounded JSON.');
         if (strlen($json) > self::MAX_ROW_BYTES) {
             throw new \LengthException('Cloudzy Studio page exceeds its storage limit.');
         }
-        DB::transaction(function () use ($key, $json): void {
-            if (strlen(Crypt::encryptString($json)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
-                self::writeChunkedJson($key, $json);
 
-                return;
-            }
-            AddonSetting::setSetting(self::ADDON, $key, $json);
-            self::deleteChunksForKey($key);
-        });
-    }
-
-    private static function writeChunkedJson(string $key, string $json): void
-    {
-        $chunks = [];
-        for ($offset = 0, $length = strlen($json); $offset < $length;) {
-            $chunk = mb_strcut($json, $offset, self::JSON_CHUNK_BYTES, 'UTF-8');
-            if ($chunk === '') {
-                throw new \LengthException('Cloudzy Studio page could not be chunked safely.');
-            }
-            if (strlen(Crypt::encryptString($chunk)) > self::MAX_ENCRYPTED_VALUE_BYTES) {
-                throw new \LengthException('Cloudzy Studio page chunk exceeds the encrypted value limit.');
-            }
-            $chunks[] = $chunk;
-            $offset += strlen($chunk);
-        }
-        $manifest = json_encode([
-            '_cloudzy_storage' => self::CHUNK_MANIFEST,
-            'chunks' => count($chunks),
-            'bytes' => strlen($json),
-            'sha256' => hash('sha256', $json),
-        ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        AddonSetting::setSetting(self::ADDON, $key, $manifest);
-        foreach ($chunks as $index => $chunk) {
-            AddonSetting::setSetting(self::ADDON, $key.self::CHUNK_SUFFIX.str_pad((string) $index, 4, '0', STR_PAD_LEFT), $chunk);
-        }
-        self::deleteChunksForKey($key, count($chunks));
+        StoredJson::write(
+            self::ADDON,
+            $key,
+            $json,
+            StoredJson::CHUNK_SUFFIX,
+            StoredJson::CHUNK_MANIFEST,
+            StoredJson::CHUNK_BYTES,
+            StoredJson::MAX_ENCRYPTED_BYTES,
+            true,
+            'Cloudzy Studio page chunk exceeds the encrypted value limit.',
+            'Cloudzy Studio page could not be chunked safely.',
+            'Cloudzy Studio page chunk exceeds the encrypted value limit.'
+        );
     }
 
     private static function deleteJson(string $key): void
     {
-        DB::transaction(function () use ($key): void {
-            AddonSetting::setSetting(self::ADDON, $key, null);
-            self::deleteChunksForKey($key);
-        });
-    }
-
-    private static function deleteChunksForKey(string $key, int $keep = 0): void
-    {
-        $prefix = $key.self::CHUNK_SUFFIX;
-        $rows = AddonSetting::where('addon', self::ADDON)
-            ->whereRaw('substr(setting, 1, ?) = ?', [strlen($prefix), $prefix])
-            ->get();
-        foreach ($rows as $row) {
-            if (preg_match('/\.chunk\.(\d+)$/', (string) $row->setting, $match) && (int) $match[1] >= $keep) {
-                $row->delete();
-            }
-        }
-    }
-
-    /** @return mixed */
-    private static function settingValue(string $key)
-    {
-        return AddonSetting::getSetting(self::ADDON, $key);
-    }
-
-    /** @return array<string, mixed> */
-    private static function decode(mixed $raw): array
-    {
-        if (! is_string($raw) || $raw === '') {
-            return [];
-        }
-        $decoded = json_decode($raw, true, self::MAX_IMPORT_DEPTH);
-
-        return is_array($decoded) ? $decoded : [];
+        StoredJson::delete(self::ADDON, $key, StoredJson::CHUNK_SUFFIX);
     }
 }

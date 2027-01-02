@@ -63,4 +63,73 @@ final class EmailHistoryTest extends TestCase
         $this->assertSame([], EmailHistory::summaries(12345));
         $this->assertNull(EmailHistory::find(12345, 'abcdef123456'));
     }
+
+    private function snapshot(string $id, string $subject, string $message): array
+    {
+        return ['id' => $id, 'saved_at' => '2027-01-01T10:00:00+00:00', 'subject' => $subject, 'message' => $message];
+    }
+
+    public function test_row_bytes_measures_the_exact_stored_encoding(): void
+    {
+        $rows = [$this->snapshot('abcdef123456', 'S', "First\n\nSecond")];
+        $expected = strlen(json_encode(
+            ['schema' => EmailHistory::SCHEMA, 'items' => $rows],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        ));
+
+        $this->assertSame($expected, EmailHistory::rowBytes($rows));
+    }
+
+    public function test_cap_rows_prunes_the_oldest_snapshots_until_the_row_fits(): void
+    {
+        // Three wide snapshots: together they exceed MAX_ROW_BYTES, so the
+        // oldest drop until what remains fits — history shrinks instead of
+        // the write failing wholesale and the newest change being lost.
+        $wide = str_repeat('W', 120000);
+        $rows = [
+            $this->snapshot('aaaaaaaaaaaa', 'Newest', $wide),
+            $this->snapshot('bbbbbbbbbbbb', 'Middle', $wide),
+            $this->snapshot('cccccccccccc', 'Oldest', $wide),
+        ];
+        $this->assertGreaterThan(EmailHistory::MAX_ROW_BYTES, EmailHistory::rowBytes($rows));
+
+        $capped = EmailHistory::capRows($rows);
+
+        $this->assertLessThanOrEqual(EmailHistory::MAX_ROW_BYTES, EmailHistory::rowBytes($capped));
+        $this->assertSame('aaaaaaaaaaaa', $capped[0]['id'], 'the NEWEST snapshot is never dropped for size');
+        $this->assertSame('bbbbbbbbbbbb', $capped[1]['id'], 'the drop order is oldest-first');
+        $this->assertNotContains('cccccccccccc', array_column($capped, 'id'));
+    }
+
+    public function test_cap_rows_keeps_a_single_snapshot_that_alone_exceeds_the_cap(): void
+    {
+        // One snapshot wider than the whole budget: nothing may be pruned
+        // for it (it IS the newest), so it throws and the caller warns the
+        // admin — the alternative would be losing the last undoable state.
+        $rows = [$this->snapshot('aaaaaaaaaaaa', 'Huge', str_repeat('X', EmailHistory::MAX_ROW_BYTES + 1))];
+
+        $this->expectException(\LengthException::class);
+        EmailHistory::capRows($rows);
+    }
+
+    public function test_cap_rows_still_caps_at_max_history_and_keeps_newest(): void
+    {
+        $rows = [];
+        for ($i = 0; $i < EmailHistory::MAX_HISTORY + 3; $i++) {
+            $rows[] = $this->snapshot(str_pad(dechex($i), 12, '0', STR_PAD_LEFT), 'Snapshot '.$i, 'Small body '.$i);
+        }
+
+        $capped = EmailHistory::capRows($rows);
+
+        $this->assertCount(EmailHistory::MAX_HISTORY, $capped);
+        $this->assertSame('Snapshot 0', $capped[0]['subject'], 'newest stays first');
+    }
+
+    public function test_forget_removes_exactly_one_snapshot_by_id(): void
+    {
+        // forget() is the ID-based rollback for a failed write: it must
+        // refuse anything that is not a stored snapshot id.
+        $this->assertFalse(EmailHistory::forget(12345, 'not-an-id'));
+        $this->assertFalse(EmailHistory::forget(12345, 'abcdef123456'), 'nothing stored, nothing removed');
+    }
 }
